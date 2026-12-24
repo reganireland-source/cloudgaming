@@ -749,3 +749,10 @@ func TestMoonlightOnALocalPC(t *testing.T) {
 	}
 	h.key("n")
 }
+
+func TestSuperUltrawideKeepsItsSizeOnALocalPC(t *testing.T) {
+	w, h := fitResolution(5120, 1440, float64(5120*1440), 5120, 2160)
+	if w != 5120 || h != 1440 {
+		t.Fatalf("5120x1440 should stay 5120x1440 on a local PC, got %dx%d", w, h)
+	}
+}

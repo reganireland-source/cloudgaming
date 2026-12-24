@@ -341,7 +341,10 @@ func (p *mlPanel) settings() mlSettings {
 			c := localConns[p.connIx-1]
 			pixels, fps, codec, kbpsFixed = c.pixels, c.fps, c.codec, c.kbps
 		}
-		w, h := fitResolution(sc.w, sc.h, float64(pixels), 3840, 2160)
+		w, h := fitResolution(sc.w, sc.h, float64(pixels), 5120, 2160)
+		if w > 4096 && codec == "H.264" { // NVENC's H.264 stops at 4096 wide
+			codec = "HEVC"
+		}
 		kbps := kbpsFixed
 		if kbps == 0 { // about 0.15 bit per pixel per frame
 			kbps = int(math.Min(150000, math.Max(8000, math.Round(float64(w*h*fps)*0.15/1000/500)*500)))

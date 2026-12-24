@@ -258,9 +258,11 @@ function LaunchPanel({ m }: { m: LocalMachine }) {
   const picked = screenId.startsWith('attached:') ? attached?.find((x) => `attached:${x.key}` === screenId) : undefined;
   const screen = picked || (screenId === 'this' ? (thisScreen || { w: 1920, h: 1080 }) : (SCREENS.find((s) => s.id === screenId) || { w: 1920, h: 1080 }));
   const conn = CONNECTIONS.find((c) => c.id === connection);
-  const res = conn ? fitResolution(screen, conn.pixels, 3840, 2160) : fitResolution(screen, screen.w * screen.h, 3840, 2160);
+  const res = conn ? fitResolution(screen, conn.pixels, 5120, 2160) : fitResolution(screen, screen.w * screen.h, 5120, 2160);
   const useFps = conn ? conn.fps : fps;
-  const useCodec: LocalCodec = conn ? conn.codec : codec;
+  // NVENC's H.264 stops at 4096 pixels wide (super ultrawides are wider), so those use HEVC.
+  const wantCodec: LocalCodec = conn ? conn.codec : codec;
+  const useCodec: LocalCodec = res.w > 4096 && wantCodec === 'H.264' ? 'HEVC' : wantCodec;
   const useKbps = conn ? conn.bitrateKbps : localBitrateKbps(res.w, res.h, fps);
   const host = info?.lanIp || m.lanIp;
   const mac = info?.mac || m.mac;
