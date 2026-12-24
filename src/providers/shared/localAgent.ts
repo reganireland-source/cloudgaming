@@ -38,7 +38,7 @@ import crypto from 'crypto';
 export const AGENT_PS1 = String.raw`# GGGH agent for a local Windows PC. Connects out to GGGH; opens nothing.
 param([string]$Mode = 'service', [string]$Sid = '', [int]$Port = 22, [string]$TargetHost = '127.0.0.1')
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '18'
+$AgentVersion = '19'
 $Dir = Join-Path $env:ProgramData 'GGGH'
 $DispDir = Join-Path $Dir 'display'
 $Log = Join-Path $Dir 'agent.log'
@@ -167,13 +167,15 @@ public static class Disp {
   }
 }
 '@
+  # PowerShell turns $null into "" for a text argument; Windows wants a real NULL for "the current screen" and for "apply" (it answers -5 / error 87 to ""), hence [NullString]::Value.
   function New-Mode { $dm = New-Object DispMode; $dm.dmSize = [int16][Runtime.InteropServices.Marshal]::SizeOf([type]'DispMode'); return $dm }
-  function Get-Current { $dm = New-Mode; [void][Disp]::EnumDisplaySettings($null, -1, [ref]$dm); return $dm }
+  function Get-Current { $dm = New-Mode; [void][Disp]::EnumDisplaySettings([NullString]::Value, -1, [ref]$dm); return $dm }
   function Get-Modes($dev) {
     $list = @(); $i = 0
     while ($true) {
       $dm = New-Mode
-      if (-not [Disp]::EnumDisplaySettings($dev, $i, [ref]$dm)) { break }
+      if ($dev) { $got = [Disp]::EnumDisplaySettings($dev, $i, [ref]$dm) } else { $got = [Disp]::EnumDisplaySettings([NullString]::Value, $i, [ref]$dm) }
+      if (-not $got) { break }
       if ($dm.dmBitsPerPel -ge 24) { $list += [pscustomobject]@{ w = $dm.dmPelsWidth; h = $dm.dmPelsHeight; f = $dm.dmDisplayFrequency } }
       $i++
     }
@@ -183,7 +185,7 @@ public static class Disp {
     $dm = Get-Current
     $dm.dmPelsWidth = $w; $dm.dmPelsHeight = $h; $dm.dmDisplayFrequency = $f
     $dm.dmFields = $dm.dmFields -bor 0x80000 -bor 0x100000 -bor 0x400000
-    return [Disp]::ChangeDisplaySettingsEx($null, [ref]$dm, [IntPtr]::Zero, 0, [IntPtr]::Zero)
+    return [Disp]::ChangeDisplaySettingsEx([NullString]::Value, [ref]$dm, [IntPtr]::Zero, 0, [IntPtr]::Zero)
   }
   function Pick($modes, $w, $h, $fps) {
     $exact = @($modes | Where-Object { $_.w -eq $w -and $_.h -eq $h })
@@ -223,7 +225,7 @@ public static class Disp {
     $dm.dmFields = $fields
     return [Disp]::ChangeDisplaySettingsEx($name, [ref]$dm, [IntPtr]::Zero, (0x1 -bor 0x10000000 -bor $extra), [IntPtr]::Zero)
   }
-  function Commit-Screens { return [Disp]::Commit($null, [IntPtr]::Zero, [IntPtr]::Zero, 0, [IntPtr]::Zero) }
+  function Commit-Screens { return [Disp]::Commit([NullString]::Value, [IntPtr]::Zero, [IntPtr]::Zero, 0, [IntPtr]::Zero) }
 
   $topoPath = Join-Path $DispDir 'topology.json'
   # Headless: the virtual display becomes the only screen, at the receiver's size.
