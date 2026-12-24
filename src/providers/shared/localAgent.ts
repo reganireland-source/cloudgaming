@@ -38,7 +38,7 @@ import crypto from 'crypto';
 export const AGENT_PS1 = String.raw`# GGGH agent for a local Windows PC. Connects out to GGGH; opens nothing.
 param([string]$Mode = 'service', [string]$Sid = '', [int]$Port = 22, [string]$TargetHost = '127.0.0.1')
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '15'
+$AgentVersion = '16'
 $Dir = Join-Path $env:ProgramData 'GGGH'
 $DispDir = Join-Path $Dir 'display'
 $Log = Join-Path $Dir 'agent.log'
@@ -225,7 +225,10 @@ public static class Disp {
   function Do-Headless($w, $h, $fps) {
     $screens = @(Get-Screens)
     $v = $screens | Where-Object { $_.desc -match $VirtRe -or $_.devid -match 'ROOT.DISPLAY|MttVDD|MTT1337' } | Select-Object -First 1
-    if (-not $v) { return @($false, 'This PC has no virtual display yet. Install one from GGGH (Settings, "Virtual display"), then try again.') }
+    if (-not $v) {
+      $seen = ($screens | ForEach-Object { '{0} [{1} | {2}]{3}' -f ($_.name -replace '^.*\\', ''), $_.desc.Trim(), (($_.devid -split ' ')[-1]), $(if ($_.attached) { '' } else { ' off' }) }) -join '; '
+      return @($false, ('No virtual display found among: {0}. If one of these is the Virtual Display Driver, send this line to Claude. Otherwise install one from GGGH Settings, Virtual display.' -f $seen))
+    }
     $others = @($screens | Where-Object { $_.name -ne $v.name -and $_.attached })
     if (-not (Test-Path $topoPath)) {
       $keep = @($screens | Where-Object { $_.attached } | ForEach-Object { @{ name = $_.name; x = $_.x; y = $_.y; w = $_.w; h = $_.h; f = $_.f; primary = $_.primary } })
