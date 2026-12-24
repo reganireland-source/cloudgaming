@@ -379,6 +379,7 @@ type LocalMachine struct {
 	Online      bool           `json:"online"`
 	LastSeenAt  string         `json:"lastSeenAt"`
 	Mac         string         `json:"mac"`
+	AwayOK      bool           `json:"awayOk"`      // GGGH has tested this PC's internet address: it can be streamed from away from home
 	DisplayMode string         `json:"displayMode"` // "mirror" or "headless": the PC's default for streaming
 	Status      map[string]any `json:"status"`
 }
@@ -407,6 +408,8 @@ type Backend interface {
 	// LocalCommand asks the PC's agent to do something (display-headless, display-set, display-restore...) and
 	// waits up to waitSec seconds for the answer.
 	LocalCommand(id, kind string, args map[string]any, waitSec int) (ok bool, message string, err error)
+	// LocalAway returns the PC's internet address (for streaming away from home), or "" when GGGH has none.
+	LocalAway(id string) (string, error)
 	// SetLocalMode remembers "mirror" or "headless" as the PC's default.
 	SetLocalMode(id, mode string) error
 	// costs, billing and quotas

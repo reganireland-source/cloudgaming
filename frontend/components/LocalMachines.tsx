@@ -151,6 +151,7 @@ function LocalCard({ m, onChanged }: { m: LocalMachine; onChanged: () => void })
           {st?.uptimeHours != null && <Stat label="Up for">{st.uptimeHours < 48 ? `${st.uptimeHours} h` : `${Math.round(st.uptimeHours / 24)} days`}</Stat>}
         </div>
       )}
+      {m.lastSeenAt && <LastScreen id={m.id} />}
       {off && m.lastSeenAt && <p className="text-xs text-slate-500">The PC is off, asleep or can’t reach GGGH. The Moonlight command below can wake it if Wake-on-LAN is on.</p>}
       {!m.lastSeenAt && <p className="text-xs text-neon-amber">Not connected yet — run the install command on the PC (see “Settings”).</p>}
 
@@ -268,7 +269,7 @@ function LaunchPanel({ m }: { m: LocalMachine }) {
   const mac = info?.mac || m.mac;
   const launch: LocalLaunch | null = info && host ? {
     os, name: m.name, host, mac, app, width: res.w, height: res.h, fps: useFps, bitrateKbps: useKbps, codec: useCodec, fullscreen,
-    wake: wake && !!mac, mode, muteHere, overlay, away: m.awayOk, target: picked?.target ?? null, api: info.api, token: info.launcherToken,
+    wake: wake && !!mac, mode, muteHere, overlay, away: m.awayOk, target: picked?.target ?? null, screenName: picked?.label ?? null, api: info.api, token: info.launcherToken,
   } : null;
   const script = useMemo(() => (launch ? buildLaunchScript(launch) : ''), [launch ? JSON.stringify(launch) : '']); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -404,7 +405,7 @@ function SettingsPanel({ m, onChanged, busy, newToken, askToken, askRemove, runS
 
       <div className="space-y-2 border-t border-white/5 pt-3">
         <p className="label">Virtual display (for Headless mode)</p>
-        <p className="text-slate-400">Headless mode switches the PC’s own screens off, and Windows still needs <em>a</em> screen to stream from. This installs a software one (the open-source Virtual Display Driver). Same place as before: Terminal (Admin) on the PC.</p>
+        <p className="text-slate-400">Headless mode switches the PC’s own screens off, and Windows still needs <em>a</em> screen to stream from. This installs a software one (the open-source Virtual Display Driver) and a list of screen sizes for it, ultrawide ones included (5120×1440, 3440×1440, …). Same place as before: Terminal (Admin) on the PC. Run it again after an update to add the sizes to a driver you already have.</p>
         {vdCmd ? <CopyBox text={vdCmd} /> : <p className="text-slate-500">Loading…</p>}
         <p className="text-slate-500">{m.status?.display?.virtual ? '✓ The PC reports a virtual display.' : `The PC does not report one yet. After installing, press Refresh on the PC card.${m.status?.display?.virtualState ? ` (State: ${m.status.display.virtualState}.)` : ''}${m.status?.display?.seen?.length ? ` Windows lists these display devices: ${m.status.display.seen.join(', ')}.` : ''}`} Safety net: if GGGH can’t be reached for 5 minutes, nobody has streamed for 10, or the PC restarts, the agent puts the screens back by itself. “Screens back on” on the PC card does it at once.</p>
       </div>
@@ -478,6 +479,28 @@ function SettingsPanel({ m, onChanged, busy, newToken, askToken, askRemove, runS
         <button type="button" className="text-red-400 hover:text-red-300" onClick={askRemove}>Remove this PC from GGGH…</button>
       </div>
     </div>
+  );
+}
+
+/** The newest screen change asked of this PC (Headless / Mirror / match-screen), with the agent's answer, so a failed
+ *  Headless is visible in the app and not only in the Terminal that started the stream. */
+function LastScreen({ id }: { id: string }) {
+  const [row, setRow] = useState<CmdLogRow | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const load = () => apiFetch<CmdLogRow[]>(`/local-machines/${id}/commands?limit=12`)
+      .then((rows) => { if (alive) setRow(rows.find((r) => r.kind.startsWith('display-')) || null); }).catch(() => undefined);
+    load();
+    const t = setInterval(load, 20_000);
+    return () => { alive = false; clearInterval(t); };
+  }, [id]);
+  if (!row || !row.result || Date.now() - new Date(row.createdAt).getTime() > 6 * 3600_000) return null;
+  const ok = row.status === 'done';
+  const what = row.kind === 'display-headless' ? 'Headless' : row.kind === 'display-restore' ? 'Screens back on' : 'Match screen';
+  return (
+    <p className={`text-xs break-words ${ok ? 'text-slate-400' : 'text-neon-amber'}`}>
+      {ok ? '✓' : '✗'} Last screen change ({what}, {timeAgo(row.createdAt)}): {row.result}
+    </p>
   );
 }
 

@@ -26,6 +26,11 @@ func NewHTTP(base, token string) *HTTPBackend {
 func (h *HTTPBackend) SetToken(t string) { h.token = t }
 
 func (h *HTTPBackend) call(method, path string, in, out any) error {
+	return h.callAs(h.token, method, path, in, out)
+}
+
+// callAs is call with a given bearer token (the launcher token for the generated-command routes).
+func (h *HTTPBackend) callAs(token, method, path string, in, out any) error {
 	var body io.Reader
 	if in != nil {
 		b, err := json.Marshal(in)
@@ -42,8 +47,8 @@ func (h *HTTPBackend) call(method, path string, in, out any) error {
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if h.token != "" {
-		req.Header.Set("Authorization", "Bearer "+h.token)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	resp, err := h.c.Do(req)
 	if err != nil {
@@ -51,7 +56,7 @@ func (h *HTTPBackend) call(method, path string, in, out any) error {
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if resp.StatusCode == http.StatusUnauthorized && h.token != "" && !strings.HasPrefix(path, "/auth/login") {
+	if resp.StatusCode == http.StatusUnauthorized && token == h.token && h.token != "" && !strings.HasPrefix(path, "/auth/login") {
 		return ErrUnauthorized
 	}
 	if resp.StatusCode >= 400 {
@@ -225,6 +230,27 @@ func (h *HTTPBackend) LocalCommand(id, kind string, args map[string]any, waitSec
 		time.Sleep(500 * time.Millisecond)
 	}
 	return false, "The PC didn't answer in time.", nil
+}
+
+// LocalAway: the PC's internet address, the way the web's generated command asks for it (with the PC's launcher token).
+func (h *HTTPBackend) LocalAway(id string) (string, error) {
+	var info struct {
+		LauncherToken string `json:"launcherToken"`
+		AwayOK        bool   `json:"awayOk"`
+	}
+	if err := h.call("GET", "/local-machines/"+id+"/launcher", nil, &info); err != nil {
+		return "", err
+	}
+	if !info.AwayOK || info.LauncherToken == "" {
+		return "", nil
+	}
+	var out struct {
+		Host string `json:"host"`
+	}
+	if err := h.callAs(info.LauncherToken, "GET", "/local-agent/address", nil, &out); err != nil {
+		return "", err
+	}
+	return out.Host, nil
 }
 
 func (h *HTTPBackend) SetLocalMode(id, mode string) error {

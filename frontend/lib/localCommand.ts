@@ -51,6 +51,8 @@ export interface LocalLaunch {
   away?: boolean;
   /** macOS: open Moonlight on this display (the Terminal window is moved there first). */
   target?: ScreenTarget | null;
+  /** The chosen display's own name (from the browser), so AeroSpace can be aimed at it. */
+  screenName?: string | null;
   api: string;
   token: string;
 }
@@ -128,9 +130,10 @@ export function broadcastFor(host: string): string | null {
  * prompt for the app itself), and moves it back when the stream ends.
  * Defines tmove / tback; calls tmove.
  */
-export function terminalMoveLines(t: ScreenTarget): string[] {
+export function terminalMoveLines(t: ScreenTarget, monitorName?: string | null): string[] {
   const l = Math.round(t.left) + 60, tp = Math.round(t.top) + 80;
   return [
+    ...aerospaceLines(monitorName),
     '',
     '# Moonlight opens on the display where this Terminal window is, so put the Terminal on the chosen display first.',
     'case "$TERM_PROGRAM" in Apple_Terminal) TAPP=Terminal; TWIN="front window";; iTerm.app) TAPP=iTerm2; TWIN="current window";; *) TAPP=;; esac',
@@ -141,7 +144,45 @@ export function terminalMoveLines(t: ScreenTarget): string[] {
     '  sleep 1',
     '}',
     'tback() { [ -n "$OLDB" ] && osascript -e "tell application \\"$TAPP\\" to set bounds of $TWIN to {$OLDB}" >/dev/null 2>&1; }',
-    'tmove',
+    'if [ -n "$MON" ]; then aero_focus; else tmove; fi',
+    ...AERO_WATCH,
+  ];
+}
+
+/** Run the Moonlight command right after terminalMoveLines(): this is what moves its window if AeroSpace put it elsewhere. */
+export const AERO_WATCH = ['[ -n "$MON" ] && { awatch & }'];
+
+/**
+ * AeroSpace (a tiling window manager for macOS) decides where every new window goes, which makes the Terminal trick
+ * above a lottery. When AeroSpace is running and has a monitor called like the chosen display, aim it instead:
+ * focus that monitor before Moonlight starts (new windows open on the focused monitor), then, if the Moonlight
+ * window still turns up elsewhere, move it there. Sets MON (empty without AeroSpace) and defines aero_focus / awatch.
+ */
+export function aerospaceLines(name?: string | null): string[] {
+  const want = name ? sq(name) : "''";
+  return [
+    '',
+    '# AeroSpace, if you use it, decides where windows open: aim it at the chosen display.',
+    'PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"',
+    'MON=',
+    `WANT=${want}`,
+    'if [ -n "$WANT" ] && command -v aerospace >/dev/null 2>&1 && aerospace list-monitors --count >/dev/null 2>&1; then',
+    `  MON=$(aerospace list-monitors --format '%{monitor-name}' 2>/dev/null | grep -iF -e "$WANT" | head -1)`,
+    '  [ -n "$MON" ] || echo "Note: AeroSpace has no monitor called $WANT, so Moonlight opens wherever AeroSpace puts it."',
+    'fi',
+    `monpat() { printf '%s' "$MON" | sed 's/[].[*^$+?(){}|]/\\\\&/g'; }`,
+    'aero_focus() { aerospace focus-monitor -- "$(monpat)" >/dev/null 2>&1; sleep 0.4; }',
+    'awatch() {',
+    '  local i line wid wapp wmon',
+    '  for i in $(seq 1 30); do',
+    '    sleep 0.5',
+    `    line=$(aerospace list-windows --all --format '%{window-id}|%{app-name}|%{monitor-name}' 2>/dev/null | awk -F'|' 'tolower($2) ~ /moonlight/ {print; exit}')`,
+    '    [ -n "$line" ] || continue',
+    `    wid=\${line%%|*}; wmon=\${line##*|}`,
+    '    [ "$wmon" = "$MON" ] || aerospace move-node-to-monitor --window-id "$wid" -- "$(monpat)" >/dev/null 2>&1',
+    '    return',
+    '  done',
+    '}',
   ];
 }
 
@@ -233,7 +274,7 @@ export function buildLaunchScript(l: LocalLaunch): string {
       'trap unmute EXIT',
     );
   }
-  if (l.os === 'macos' && l.target) lines.push(...terminalMoveLines(l.target));
+  if (l.os === 'macos' && l.target) lines.push(...terminalMoveLines(l.target, l.screenName));
   lines.push('', `${exe} ${streamArgs(l, l.away ? '"$BITRATE"' : undefined, l.away ? '"$HOST"' : undefined).join(' ')}`);
   if (l.os === 'macos' && l.target) lines.push('tback');
   return lines.join('\n') + '\n';

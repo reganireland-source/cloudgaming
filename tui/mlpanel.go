@@ -91,6 +91,7 @@ func (s mlSettings) gbPerHour() float64 {
 type mlScreen struct {
 	id, label, group string
 	w, h             int
+	monitor          string // the display's own name, for aiming windows at it (AeroSpace)
 }
 
 // mlField is one row of the launcher: a label, how its value reads, and how ←→ changes it.
@@ -126,6 +127,7 @@ type mlPanel struct {
 	id       string // local PC id
 	local    bool   // one of your own PCs
 	mac      string
+	away     bool // GGGH has a tested internet address for this PC (stream from away from home)
 	big      bool // GRID-driver machine
 	def      string
 	presetIx int
@@ -173,13 +175,13 @@ func newMLPanelFor(m *model, name, host, quality string, big bool, lp *LocalMach
 	// your displays first (macOS can list them), then the shapes
 	displays := detectDisplays()
 	for i, d := range displays {
-		p.screens = append(p.screens, mlScreen{fmt.Sprintf("attached:%d", i), fmt.Sprintf("%s (%d×%d)", d.label, d.w, d.h), "Your displays", d.w, d.h})
+		p.screens = append(p.screens, mlScreen{fmt.Sprintf("attached:%d", i), fmt.Sprintf("%s (%d×%d)", d.label, d.w, d.h), "Your displays", d.w, d.h, d.label})
 	}
 	if lp != nil && len(displays) == 0 {
-		p.screens = append(p.screens, mlScreen{"this", "This screen (size unknown: assuming 1920×1080)", "Your displays", 1920, 1080})
+		p.screens = append(p.screens, mlScreen{"this", "This screen (size unknown: assuming 1920×1080)", "Your displays", 1920, 1080, ""})
 	}
 	for _, x := range screenPresets {
-		p.screens = append(p.screens, mlScreen{x.id, x.label, x.group, x.w, x.h})
+		p.screens = append(p.screens, mlScreen{x.id, x.label, x.group, x.w, x.h, ""})
 	}
 	want := pf.Screen
 	if want == "" { // like the web: follow a non-16:9 display, else plain 16:9
@@ -200,7 +202,7 @@ func newMLPanelFor(m *model, name, host, quality string, big bool, lp *LocalMach
 	p.apps = streamApps
 	if lp != nil {
 		p.apps = localApps
-		p.id, p.mac = lp.ID, lp.Mac
+		p.id, p.mac, p.away = lp.ID, lp.Mac, lp.AwayOK
 		p.mode = "mirror"
 		if lp.DisplayMode == "headless" {
 			p.mode = "headless"
@@ -329,6 +331,9 @@ func (p *mlPanel) buildFields(m *model) []mlField {
 }
 
 func (p *mlPanel) app() string { return p.apps[p.appIx] }
+
+// monitorName: the chosen display's own name ("" when you picked a shape, not one of your displays).
+func (p *mlPanel) monitorName() string { return p.screens[p.screenIx].monitor }
 
 // settings: the same arithmetic as the web launcher.
 func (p *mlPanel) settings() mlSettings {
@@ -493,7 +498,7 @@ func (m *model) mlView() string {
 		}
 		b.WriteString("\n" + sDim.Render(strings.Join(wrap(desc, 76), "\n")) + "\n")
 		if p.mode == "headless" && p.virtKnown && !p.virtual {
-			b.WriteString(sWarn.Render(strings.Join(wrap("⚠ This PC has no virtual display yet, so Headless can't switch its screens off (until then it streams as Mirror). Install one in the web app under Settings → Virtual display.", 76), "\n")) + "\n")
+			b.WriteString(sWarn.Render(strings.Join(wrap("⚠ This PC has no virtual display yet, so Headless can't switch its screens off (until then it streams as Mirror). Press V on the PC to copy the install command (or use the web app: Settings → Virtual display).", 76), "\n")) + "\n")
 		}
 		if p.connIx > 0 {
 			b.WriteString(sAccent.Render(strings.Join(wrap(strings.Split(localConns[p.connIx-1].label, " · ")[0]+" connection: for "+localConns[p.connIx-1].hint+".", 76), "\n")) + "\n")
@@ -514,7 +519,7 @@ func (m *model) mlView() string {
 		b.WriteString("\n" + sDim.Render(strings.Join(wrap(note, 76), "\n")) + "\n")
 	}
 	if runtime.GOOS == "darwin" && !tight {
-		b.WriteString("\n" + sDim.Render(strings.Join(wrap("Several monitors? Moonlight opens on the display the terminal window is on: drag this terminal there first.", 76), "\n")) + "\n")
+		b.WriteString("\n" + sDim.Render(strings.Join(wrap("Several monitors? Moonlight opens on the display the terminal window is on: drag this terminal there first. With AeroSpace running, pick the display under \"Your screen\" and it is aimed there for you.", 76), "\n")) + "\n")
 	}
 	if !tight {
 		b.WriteString("\n" + sDim.Render(strings.Join(wrap(p.command(), 76), "\n")) + "\n")

@@ -79,7 +79,7 @@ gives the two-pane layout; narrower terminals stack it.
 
 Keys (press `?` in the app for the list): `s` start, `x` stop, `z` shelve, `r` restore, `p` pair
 Moonlight (runs `moonlight pair` here), `u`/`U` update the on-machine script (and restart), `R` resume setup, `e` rename,
-`m` Moonlight launcher (app, quality, your screen shape, full screen or windowed; remembered; on your own PCs also Mirror / Headless, connection, frame rate, video, wake first, mute, overlay), `X` switch a local PC's own screens back on, `M` copy the stream command, `$` spot or on-demand, `D` delete, `w` monitor window, `c`/`C` copy password / IP, `o` open Sunshine (works on your own PCs too: `m`, `M`, `p` do as well),
+`m` Moonlight launcher (app, quality, your screen shape, full screen or windowed; remembered; on your own PCs also Mirror / Headless, connection, frame rate, video, wake first, mute, overlay), `X` switch a local PC's own screens back on, `V` copy the command that installs a virtual display (and a list of screen sizes, ultrawide included) on a local Windows PC for Headless mode, `M` copy the stream command, `$` spot or on-demand, `D` delete, `w` monitor window, `c`/`C` copy password / IP, `o` open Sunshine (works on your own PCs too: `m`, `M`, `p` do as well),
 `←→` tabs, `↑↓` machines, `ctrl+r` refresh, `q` quit. Anything that costs money or deletes asks first.
 
 ## How it works
@@ -95,3 +95,9 @@ Moonlight (runs `moonlight pair` here), `u`/`U` update the on-machine script (an
 
 `go test ./...` drives the whole app against the demo backend (keys in, rendered screens checked).
 `SHOW=1 go test -run TestLaunchWizard -v` prints the screens it renders.
+
+### Streaming from your own PC: things that need setting up once
+
+- **Headless needs a virtual display.** Press `V` on the PC to copy the install command, then paste it into *Terminal (Admin)* on the Windows PC. It installs the Virtual Display Driver and writes `C:\VirtualDisplayDriver\vdd_settings.xml` with common sizes (5120×1440, 3440×1440, 3840×2160, MacBook sizes and more). Add a size to that file, then disable and enable the device in Device Manager, if Headless says a mode is missing.
+- **Away from home.** If GGGH has a tested internet address for the PC (set up in the web app), `m` → start tries your network first and then that address, with the bitrate held at 25 Mbps.
+- **AeroSpace.** If you use the AeroSpace tiling window manager, pick the display under *Your screen*: the TUI focuses that monitor before Moonlight starts and moves the Moonlight window there if it opens elsewhere. Needs `aerospace` on your PATH.

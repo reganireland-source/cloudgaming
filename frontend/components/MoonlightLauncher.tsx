@@ -195,9 +195,10 @@ export default function MoonlightLauncher({
 
   // macOS with a chosen display: move the Terminal window there first (Moonlight opens where Terminal is), then stream.
   const target = os === 'macos' && screenId.startsWith('attached:') ? attached?.find((x) => `attached:${x.key}` === screenId)?.target : undefined;
+  const targetName = os === 'macos' && screenId.startsWith('attached:') ? attached?.find((x) => `attached:${x.key}` === screenId)?.label : undefined;
   const macMoveCommand = useMemo(() => (target
-    ? saveAndRunCommand(`moonlight-${app}.sh`, ['#!/bin/bash', `# Gints Global Gaming Hubjob: stream "${app.replace(/["\r\n]/g, ' ')}" from ${host}`, ...terminalMoveLines(target), streamCommand, 'tback', ''].join('\n'))
-    : null), [target, app, host, streamCommand]);
+    ? saveAndRunCommand(`moonlight-${app}.sh`, ['#!/bin/bash', `# Gints Global Gaming Hubjob: stream "${app.replace(/["\r\n]/g, ' ')}" from ${host}`, ...terminalMoveLines(target, targetName), streamCommand, 'tback', ''].join('\n'))
+    : null), [target, targetName, app, host, streamCommand]);
 
   const pairCommand = pairing ? `${exe} pair ${pairing.host} --pin ${pairing.pin}` : '';
 

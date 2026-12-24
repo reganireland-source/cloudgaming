@@ -925,6 +925,11 @@ func (m *model) machinesKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		case "X":
 			return m, m.screensBack(lp)
+		case "V":
+			cmd := "irm '" + strings.TrimRight(m.cfg.API, "/") + "/local-agent/virtual-display.ps1' | iex"
+			copyText(cmd)
+			m.setNotice("Virtual display install command copied. On "+lp.Name+": right-click Start, Terminal (Admin), paste, Enter. It installs the driver and a list of screen sizes (ultrawide too) for Headless mode.", false)
+			return m, nil
 		case "C":
 			if lp.LanIP != "" {
 				copyText(lp.LanIP)

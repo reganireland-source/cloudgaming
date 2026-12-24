@@ -756,3 +756,24 @@ func TestSuperUltrawideKeepsItsSizeOnALocalPC(t *testing.T) {
 		t.Fatalf("5120x1440 should stay 5120x1440 on a local PC, got %dx%d", w, h)
 	}
 }
+
+func TestVirtualDisplaySetupKeyOnALocalPC(t *testing.T) {
+	h := newHarness(t, 140, 40)
+	h.m.authed = true
+	h.exec(h.m.afterLogin())
+	h.poll()
+	for i := 0; i < 3; i++ {
+		h.key("down")
+	}
+	h.poll()
+	if h.m.selectedLocal() == nil {
+		t.Fatal("expected a local PC to be selected")
+	}
+	if !strings.Contains(strings.Join(h.m.footerLines(), "\n"), "virtual display setup") {
+		t.Error("the footer should offer the virtual display setup key")
+	}
+	h.key("V")
+	if !strings.Contains(h.m.notice, "Virtual display install command copied") {
+		t.Errorf("V should copy the install command, notice was %q", h.m.notice)
+	}
+}

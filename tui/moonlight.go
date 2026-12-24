@@ -295,6 +295,7 @@ type localPreparedMsg struct {
 	id, name, host string
 	args           []string
 	headless       bool
+	monitor        string // the display Moonlight should open on (AeroSpace)
 	wasMuted       string // "true"/"false" when this computer was muted for the stream
 	notes          []string
 	err            error
@@ -370,20 +371,41 @@ func (m *model) launchStream() tea.Cmd {
 		return m.installMoonlight("")
 	}
 	if !p.local {
+		ae, aeNote := findAero(p.monitorName())
+		if ae != nil {
+			ae.focus()
+		}
 		c := exec.Command(base[0], append(append([]string{}, base[1:]...), args...)...)
 		if err := c.Start(); err != nil {
 			m.setNotice("Could not start Moonlight: "+err.Error(), true)
 			return nil
 		}
+		if ae != nil {
+			ae.watch()
+		}
 		go func() { _ = c.Wait() }()
-		m.setNotice("Moonlight is starting: "+p.app()+" from "+p.host+" ("+st.summary()+").", false)
+		m.setNotice(strings.TrimSpace("Moonlight is starting: "+p.app()+" from "+p.host+" ("+st.summary()+"). "+aeNote), false)
 		return nil
 	}
 	m.setNotice("Getting "+p.machine+" ready…", false)
 	be, id, name, host, mac := m.be, p.id, p.machine, p.host, p.mac
 	wake, mute, headless := p.wake && mac != "", p.mute && st.Mirror && runtime.GOOS == "darwin", !st.Mirror
+	away, app, monitor := p.away, p.app(), p.monitorName()
 	return func() tea.Msg {
-		r := localPreparedMsg{id: id, name: name, host: host, args: args, headless: headless}
+		r := localPreparedMsg{id: id, name: name, host: host, args: args, headless: headless, monitor: monitor}
+		if !tcpUp(host) && away {
+			// Not at home? GGGH knows the PC's internet address (it changes with the provider), so ask it.
+			if wan, err := be.LocalAway(id); err == nil && wan != "" && tcpUp(wan) {
+				host = wan
+				r.host = wan
+				aw := st
+				if aw.Kbps > 25000 {
+					aw.Kbps = 25000 // over the internet: keep the bitrate where it holds up
+				}
+				r.args = streamArgs(wan, app, aw)
+				r.notes = append(r.notes, "away from home: streaming over the internet from "+wan)
+			}
+		}
 		if !tcpUp(host) {
 			if !wake {
 				r.err = fmt.Errorf("can't reach Sunshine on %s. Is the PC on?", host)
@@ -435,10 +457,20 @@ func (m *model) onLocalPrepared(r localPreparedMsg) tea.Cmd {
 		return nil
 	}
 	base := moonlightBase()
+	ae, aeNote := findAero(r.monitor)
+	if ae != nil {
+		ae.focus()
+	}
+	if aeNote != "" {
+		r.notes = append(r.notes, aeNote)
+	}
 	c := exec.Command(base[0], append(append([]string{}, base[1:]...), r.args...)...)
 	if err := c.Start(); err != nil {
 		m.setNotice("Could not start Moonlight: "+err.Error(), true)
 		return m.restoreAfter(r, nil)
+	}
+	if ae != nil {
+		ae.watch()
 	}
 	if m.streams == nil {
 		m.streams = map[string]*streamState{}

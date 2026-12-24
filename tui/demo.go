@@ -454,6 +454,8 @@ func (d *DemoBackend) LocalCommand(id, kind string, args map[string]any, waitSec
 	return true, "Done.", nil
 }
 
+func (d *DemoBackend) LocalAway(id string) (string, error) { return "", nil }
+
 func (d *DemoBackend) SetLocalMode(id, mode string) error {
 	d.mu.Lock()
 	d.localMode = mode

@@ -1272,7 +1272,52 @@ if (-not $admin) { Write-Host 'Please run this in an elevated PowerShell: right-
 $re = 'Virtual|MttVDD|IddSample|IDD|Indirect|Parsec'
 function Has-Virtual { return [bool](@(Get-PnpDevice -Class Display -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'OK' -and ($_.InstanceId -like 'ROOT\DISPLAY*' -or $_.FriendlyName -match $re) }).Count) }
 function Show-Devices { Write-Host 'Display devices Windows lists:'; Get-PnpDevice -Class Display -ErrorAction SilentlyContinue | ForEach-Object { Write-Host ('  {0} {1} [{2}]' -f $_.FriendlyName, $_.InstanceId, $_.Status) } }
-if (Has-Virtual) { Write-Host 'A virtual display is already installed. Nothing to do.' -ForegroundColor Green; Show-Devices; return }
+$hadDriver = Has-Virtual
+
+# The driver reads its list of screen sizes from this file when it starts. Without one it offers only a few
+# standard sizes, and Headless fails for ultrawide and other odd screens ("offers no 5120x1440 mode").
+# An existing file is never touched.
+$vddDir = 'C:\VirtualDisplayDriver'
+$vddCfg = Join-Path $vddDir 'vdd_settings.xml'
+$wroteCfg = $false
+if (-not (Test-Path $vddCfg)) {
+  $wroteCfg = $true
+  New-Item -ItemType Directory -Force -Path $vddDir | Out-Null
+  $sizes = @('800x600', '1280x720', '1366x768', '1600x900', '1920x1080', '1920x1200', '2048x1152', '2560x1080', '2560x1440', '2560x1600',
+             '2880x1800', '3024x1964', '3440x1440', '3456x2234', '3840x1080', '3840x1600', '3840x2160', '5120x1440', '5120x2160')
+  $rates = @(30, 60, 90, 120, 144)
+  $x = New-Object Text.StringBuilder
+  [void]$x.AppendLine("<?xml version='1.0' encoding='utf-8'?>")
+  [void]$x.AppendLine('<vdd_settings>')
+  [void]$x.AppendLine('  <monitors><count>1</count></monitors>')
+  [void]$x.AppendLine('  <gpu><friendlyname>default</friendlyname></gpu>')
+  [void]$x.AppendLine('  <global>')
+  foreach ($r in $rates) { [void]$x.AppendLine(('    <g_refresh_rate>{0}</g_refresh_rate>' -f $r)) }
+  [void]$x.AppendLine('  </global>')
+  [void]$x.AppendLine('  <resolutions>')
+  foreach ($sz in $sizes) {
+    $wh = $sz -split 'x'
+    foreach ($r in $rates) { [void]$x.AppendLine(('    <resolution><width>{0}</width><height>{1}</height><refresh_rate>{2}</refresh_rate></resolution>' -f $wh[0], $wh[1], $r)) }
+  }
+  [void]$x.AppendLine('  </resolutions>')
+  [void]$x.AppendLine('</vdd_settings>')
+  Set-Content -Path $vddCfg -Value $x.ToString() -Encoding UTF8
+  Write-Host ('0/4 Wrote the list of screen sizes the virtual display offers: ' + $vddCfg)
+}
+
+if ($hadDriver) {
+  if ($wroteCfg) {
+    Write-Host 'The virtual display driver is already installed; reloading it so it reads the new list of sizes...'
+    try {
+      $vd = @(Get-PnpDevice -Class Display -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -like 'ROOT\DISPLAY*' })
+      $vd | ForEach-Object { Disable-PnpDevice -InstanceId $_.InstanceId -Confirm:$false -ErrorAction SilentlyContinue }
+      Start-Sleep -Seconds 2
+      $vd | ForEach-Object { Enable-PnpDevice -InstanceId $_.InstanceId -Confirm:$false -ErrorAction SilentlyContinue }
+    } catch { Write-Host ('Could not reload it (' + $_.Exception.Message + '); restart the PC to use the new sizes.') -ForegroundColor Yellow }
+    Write-Host 'Done. Headless can now use ultrawide and other screen shapes.' -ForegroundColor Green
+  } else { Write-Host 'A virtual display is already installed. Nothing to do.' -ForegroundColor Green }
+  Show-Devices; return
+}
 
 $tmp = Join-Path $env:TEMP ('gggh-vdd-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
@@ -1320,7 +1365,7 @@ try {
 Write-Host ''
 if (Has-Virtual) {
   Write-Host 'Done. The virtual display is installed; GGGH will see it within a few minutes (press Refresh on the PC card).' -ForegroundColor Green
-  Write-Host 'Its list of resolutions is in C:\VirtualDisplayDriver\vdd_settings.xml. Add your TV and screen sizes there if Headless says a mode is missing.'
+  Write-Host 'Its list of screen sizes (ultrawide ones included) is in C:\VirtualDisplayDriver\vdd_settings.xml. Add a size there if Headless says a mode is missing.'
 } else {
   Write-Host 'The virtual display did not show up. Copy everything above and paste it to Claude. By hand: github.com/VirtualDrivers/Virtual-Display-Driver (Virtual Driver Control, then click Install).' -ForegroundColor Yellow
 }
