@@ -38,7 +38,7 @@ import crypto from 'crypto';
 export const AGENT_PS1 = String.raw`# GGGH agent for a local Windows PC. Connects out to GGGH; opens nothing.
 param([string]$Mode = 'service', [string]$Sid = '', [int]$Port = 22, [string]$TargetHost = '127.0.0.1')
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '17'
+$AgentVersion = '18'
 $Dir = Join-Path $env:ProgramData 'GGGH'
 $DispDir = Join-Path $Dir 'display'
 $Log = Join-Path $Dir 'agent.log'
@@ -123,6 +123,7 @@ public static class GgghTunnel {
 if ($Mode -eq 'display') {
   Add-Type -TypeDefinition @'
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
 public struct DispMode {
@@ -151,6 +152,19 @@ public static class Disp {
   [DllImport("user32.dll", CharSet = CharSet.Ansi)] public static extern int ChangeDisplaySettingsEx(string dev, ref DispMode dm, IntPtr hwnd, int flags, IntPtr lp);
   [DllImport("user32.dll", CharSet = CharSet.Ansi, EntryPoint = "ChangeDisplaySettingsExA")] public static extern int Commit(string dev, IntPtr dm, IntPtr hwnd, int flags, IntPtr lp);
   [DllImport("user32.dll", CharSet = CharSet.Ansi)] public static extern bool EnumDisplayDevices(string dev, int i, ref DispDev dd, int flags);
+  // Every display that has a monitor on it, found by name (DISPLAY1..max). Asking Windows for "all adapters"
+  // (a null device name) fails with error 87 on some PCs, but asking about a named display works everywhere.
+  // One line each: name, monitor name, monitor id, monitor state flags (1 = on the desktop now).
+  public static string[] Monitors(int max) {
+    List<string> r = new List<string>();
+    for (int n = 1; n <= max; n++) {
+      string name = "\\\\.\\DISPLAY" + n;
+      DispDev d = new DispDev();
+      d.cb = Marshal.SizeOf(typeof(DispDev));
+      if (EnumDisplayDevices(name, 0, ref d, 0)) r.Add(name + "\t" + d.DeviceString + "\t" + d.DeviceID + "\t" + d.StateFlags);
+    }
+    return r.ToArray();
+  }
 }
 '@
   function New-Mode { $dm = New-Object DispMode; $dm.dmSize = [int16][Runtime.InteropServices.Marshal]::SizeOf([type]'DispMode'); return $dm }
@@ -184,24 +198,15 @@ public static class Disp {
 
   # Every display Windows knows of: the real monitors and any virtual one.
   function Get-Screens {
-    $list = @(); $i = 0
-    while ($true) {
-      $dd = New-Object DispDev
-      $dd.cb = [Runtime.InteropServices.Marshal]::SizeOf([type]'DispDev')
-      if (-not [Disp]::EnumDisplayDevices($null, $i, [ref]$dd, 0)) { break }
-      $i++
-      if (($dd.StateFlags -band 8) -ne 0) { continue }
+    $list = @()
+    foreach ($line in [Disp]::Monitors(32)) {
+      $p = $line -split ([string][char]9)
       $dm = New-Mode
-      [void][Disp]::EnumDisplaySettings($dd.DeviceName, -1, [ref]$dm)
-      # A virtual display that runs on the NVIDIA GPU is named after the GPU at this level; what marks it
-      # as virtual is the monitor plugged into the output (MONITOR\MTT1337 for the Virtual Display Driver).
-      $mon = New-Object DispDev
-      $mon.cb = [Runtime.InteropServices.Marshal]::SizeOf([type]'DispDev')
-      $monDesc = ''; $monId = ''
-      if ([Disp]::EnumDisplayDevices($dd.DeviceName, 0, [ref]$mon, 0)) { $monDesc = $mon.DeviceString; $monId = $mon.DeviceID }
+      [void][Disp]::EnumDisplaySettings($p[0], -1, [ref]$dm)
+      $on = ((([int]$p[3]) -band 1) -ne 0)
       $list += [pscustomobject]@{
-        name = $dd.DeviceName; desc = ($dd.DeviceString + ' ' + $monDesc); devid = ($dd.DeviceID + ' ' + $monId)
-        attached = (($dd.StateFlags -band 1) -ne 0); primary = (($dd.StateFlags -band 4) -ne 0)
+        name = $p[0]; desc = $p[1]; devid = $p[2]
+        attached = $on; primary = ($on -and $dm.dmPositionX -eq 0 -and $dm.dmPositionY -eq 0)
         x = $dm.dmPositionX; y = $dm.dmPositionY; w = $dm.dmPelsWidth; h = $dm.dmPelsHeight; f = $dm.dmDisplayFrequency
       }
     }
