@@ -38,7 +38,7 @@ import crypto from 'crypto';
 export const AGENT_PS1 = String.raw`# GGGH agent for a local Windows PC. Connects out to GGGH; opens nothing.
 param([string]$Mode = 'service', [string]$Sid = '', [int]$Port = 22, [string]$TargetHost = '127.0.0.1')
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '16'
+$AgentVersion = '17'
 $Dir = Join-Path $env:ProgramData 'GGGH'
 $DispDir = Join-Path $Dir 'display'
 $Log = Join-Path $Dir 'agent.log'
@@ -226,8 +226,10 @@ public static class Disp {
     $screens = @(Get-Screens)
     $v = $screens | Where-Object { $_.desc -match $VirtRe -or $_.devid -match 'ROOT.DISPLAY|MttVDD|MTT1337' } | Select-Object -First 1
     if (-not $v) {
-      $seen = ($screens | ForEach-Object { '{0} [{1} | {2}]{3}' -f ($_.name -replace '^.*\\', ''), $_.desc.Trim(), (($_.devid -split ' ')[-1]), $(if ($_.attached) { '' } else { ' off' }) }) -join '; '
-      return @($false, ('No virtual display found among: {0}. If one of these is the Virtual Display Driver, send this line to Claude. Otherwise install one from GGGH Settings, Virtual display.' -f $seen))
+      $seen = ''
+      foreach ($x in $screens) { $seen += ('{0} [{1}] [{2}] {3}; ' -f $x.name, $x.desc, $x.devid, $(if ($x.attached) { 'on' } else { 'off' })) }
+      $sess = -1; try { $sess = [Diagnostics.Process]::GetCurrentProcess().SessionId } catch { }
+      return @($false, ('No virtual display found. This helper listed {0} displays (Windows session {1}, user {2}): {3}If one of these is the Virtual Display Driver, send this line to Claude. Otherwise install one from GGGH Settings, Virtual display.' -f @($screens).Count, $sess, $env:USERNAME, $seen))
     }
     $others = @($screens | Where-Object { $_.name -ne $v.name -and $_.attached })
     if (-not (Test-Path $topoPath)) {
