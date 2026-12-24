@@ -193,8 +193,14 @@ public static class Disp {
       if (($dd.StateFlags -band 8) -ne 0) { continue }
       $dm = New-Mode
       [void][Disp]::EnumDisplaySettings($dd.DeviceName, -1, [ref]$dm)
+      # A virtual display that runs on the NVIDIA GPU is named after the GPU at this level; what marks it
+      # as virtual is the monitor plugged into the output (MONITOR\MTT1337 for the Virtual Display Driver).
+      $mon = New-Object DispDev
+      $mon.cb = [Runtime.InteropServices.Marshal]::SizeOf([type]'DispDev')
+      $monDesc = ''; $monId = ''
+      if ([Disp]::EnumDisplayDevices($dd.DeviceName, 0, [ref]$mon, 0)) { $monDesc = $mon.DeviceString; $monId = $mon.DeviceID }
       $list += [pscustomobject]@{
-        name = $dd.DeviceName; desc = $dd.DeviceString; devid = $dd.DeviceID
+        name = $dd.DeviceName; desc = ($dd.DeviceString + ' ' + $monDesc); devid = ($dd.DeviceID + ' ' + $monId)
         attached = (($dd.StateFlags -band 1) -ne 0); primary = (($dd.StateFlags -band 4) -ne 0)
         x = $dm.dmPositionX; y = $dm.dmPositionY; w = $dm.dmPelsWidth; h = $dm.dmPelsHeight; f = $dm.dmDisplayFrequency
       }
@@ -218,7 +224,7 @@ public static class Disp {
   # Headless: the virtual display becomes the only screen, at the receiver's size.
   function Do-Headless($w, $h, $fps) {
     $screens = @(Get-Screens)
-    $v = $screens | Where-Object { $_.desc -match $VirtRe -or $_.devid -match 'ROOT.DISPLAY|MttVDD' } | Select-Object -First 1
+    $v = $screens | Where-Object { $_.desc -match $VirtRe -or $_.devid -match 'ROOT.DISPLAY|MttVDD|MTT1337' } | Select-Object -First 1
     if (-not $v) { return @($false, 'This PC has no virtual display yet. Install one from GGGH (Settings, "Virtual display"), then try again.') }
     $others = @($screens | Where-Object { $_.name -ne $v.name -and $_.attached })
     if (-not (Test-Path $topoPath)) {
