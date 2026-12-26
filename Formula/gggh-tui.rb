@@ -1,9 +1,9 @@
 class GgghTui < Formula
   desc "Terminal app for GGGH: monitor and control your cloud gaming machines"
   homepage "https://github.com/reganireland-source/cloudgaming/tree/main/tui"
-  url "https://github.com/reganireland-source/cloudgaming/archive/315698b93363e53f1d1fd70efda81e295b28ac81.tar.gz"
-  version "0.7.0"
-  sha256 "742b1aac5b9f5b008d9ccf31b5d0addf6b28f9d39965415721f32f55a8165c2d"
+  url "https://github.com/reganireland-source/cloudgaming/archive/49c1012c559f6447887070400755df86b114ae9f.tar.gz"
+  version "0.7.1"
+  sha256 "42c7d64c3434a000f8a9a7da9714268a6d26ab18d6f6af160860bc6fbd8d6014"
   head "https://github.com/reganireland-source/cloudgaming.git", branch: "main"
 
   depends_on "go" => :build
