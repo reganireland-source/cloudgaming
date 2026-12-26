@@ -23,6 +23,8 @@ type mlPrefs struct {
 	NoWake    bool   `json:"noWake"`    // local PCs: don't wake the PC first
 	NoMute    bool   `json:"noMute"`    // local PCs, Mirror on a Mac: don't mute this computer
 	NoOverlay bool   `json:"noOverlay"` // local PCs: don't show Moonlight's performance overlay
+	NoHDR     bool   `json:"noHdr"`     // local PCs: HDR is on unless you turned it off
+	CloudHDR  bool   `json:"cloudHdr"`  // cloud machines: HDR is off unless you turned it on (they can't make it)
 }
 
 const defaultAPI = "https://cloudgaming-production.up.railway.app/api"

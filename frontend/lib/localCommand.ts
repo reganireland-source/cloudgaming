@@ -47,6 +47,8 @@ export interface LocalLaunch {
   muteHere?: boolean;
   /** Moonlight's own overlay: decode time, dropped frames, network delay. The first thing to look at for lag. */
   overlay?: boolean;
+  /** 10-bit HDR. Needs HEVC or AV1 (H.264 can't carry it); Moonlight falls back to normal colour when the PC or this screen can't do HDR. */
+  hdr?: boolean;
   /** Away access is set up for this PC: if it isn't reachable at home, ask GGGH for its internet address and use that (with a lower bitrate). */
   away?: boolean;
   /** macOS: open Moonlight on this display (the Terminal window is moved there first). */
@@ -103,6 +105,7 @@ function streamArgs(l: LocalLaunch, bitrate?: string, host?: string): string[] {
     // Control (mirror): sound plays on the PC and the mouse suits desktop work. Headless: sound plays here only.
     ...(l.mode === 'mirror' ? ['--audio-on-host', '--absolute-mouse'] : ['--no-audio-on-host']),
     ...(l.overlay ? ['--performance-overlay'] : []),
+    ...(l.hdr && l.codec !== 'H.264' ? ['--hdr'] : ['--no-hdr']),
   ];
 }
 

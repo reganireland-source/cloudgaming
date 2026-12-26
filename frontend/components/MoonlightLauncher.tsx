@@ -128,6 +128,8 @@ export default function MoonlightLauncher({
   const [app, setApp] = useState('Desktop');
   const [preset, setPreset] = useState(PRESETS[quality] ? quality : 'high');
   const [fullscreen, setFullscreen] = useState(true);
+  // Off by default: these cloud machines (datacenter GPUs, virtual screens on Linux) can't produce HDR. Moonlight falls back to normal colour if asked anyway.
+  const [hdr, setHdr] = useState(false);
   // Screen shape: 'auto' = the screen this browser window is on;
   // 'attached:<key>' = one of this computer's displays (multi-monitor);
   // else a SCREENS preset id.
@@ -191,7 +193,8 @@ export default function MoonlightLauncher({
     // "Force gamepad #1 always connected": one controller on the machine.
     // With several, one physical pad can show up twice in games.
     '--no-multi-controller',
-  ].join(' '), [exe, host, app, os, p, fullscreen]);
+    hdr && p.codec !== 'H.264' ? '--hdr' : '--no-hdr',
+  ].join(' '), [exe, host, app, os, p, fullscreen, hdr]);
 
   // macOS with a chosen display: move the Terminal window there first (Moonlight opens where Terminal is), then stream.
   const target = os === 'macos' && screenId.startsWith('attached:') ? attached?.find((x) => `attached:${x.key}` === screenId)?.target : undefined;
@@ -302,6 +305,9 @@ export default function MoonlightLauncher({
           <span className="text-slate-500">In the Moonlight app instead: Settings → Resolution → Custom → {fitted.w}×{fitted.h}</span>
           <label className="flex items-center gap-2">
             <input type="checkbox" checked={fullscreen} onChange={(e) => setFullscreen(e.target.checked)} /> Full screen
+          </label>
+          <label className={`flex items-center gap-2 ${p.codec === 'H.264' ? 'opacity-50' : ''}`} title="These cloud machines can't produce HDR (datacenter GPUs with a virtual screen), so this is off. Turn it on only to try: Moonlight streams normal colour when the machine can't do it. Needs HEVC or AV1.">
+            <input type="checkbox" checked={hdr && p.codec !== 'H.264'} disabled={p.codec === 'H.264'} onChange={(e) => setHdr(e.target.checked)} /> HDR (off: this machine can’t make it)
           </label>
         </div>
         {screen && screenId !== '16x9' && (

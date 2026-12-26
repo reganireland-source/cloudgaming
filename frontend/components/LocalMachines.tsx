@@ -253,6 +253,7 @@ function LaunchPanel({ m }: { m: LocalMachine }) {
     apiFetch(`/local-machines/${m.id}`, { method: 'PATCH', body: { displayMode: v } }).catch(() => undefined);
   };
   const [overlay, setOverlay] = useState(true);
+  const [hdr, setHdr] = useState(true); // on unless the video codec can't carry it
   const [muteHere, setMuteHere] = useState(true);
   const [connection, setConnection] = useState('best');
 
@@ -269,7 +270,7 @@ function LaunchPanel({ m }: { m: LocalMachine }) {
   const mac = info?.mac || m.mac;
   const launch: LocalLaunch | null = info && host ? {
     os, name: m.name, host, mac, app, width: res.w, height: res.h, fps: useFps, bitrateKbps: useKbps, codec: useCodec, fullscreen,
-    wake: wake && !!mac, mode, muteHere, overlay, away: m.awayOk, target: picked?.target ?? null, screenName: picked?.label ?? null, api: info.api, token: info.launcherToken,
+    wake: wake && !!mac, mode, muteHere, overlay, hdr, away: m.awayOk, target: picked?.target ?? null, screenName: picked?.label ?? null, api: info.api, token: info.launcherToken,
   } : null;
   const script = useMemo(() => (launch ? buildLaunchScript(launch) : ''), [launch ? JSON.stringify(launch) : '']); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -301,6 +302,7 @@ function LaunchPanel({ m }: { m: LocalMachine }) {
         <label className="flex items-center gap-1.5"><input type="checkbox" checked={fullscreen} onChange={(e) => setFullscreen(e.target.checked)} /> Full screen</label>
         <label className={`flex items-center gap-1.5 ${mac ? '' : 'opacity-50'}`} title={mac ? undefined : 'Needs the PC’s MAC address (Settings)'}><input type="checkbox" checked={wake && !!mac} disabled={!mac} onChange={(e) => setWake(e.target.checked)} /> Wake the PC first</label>
         {mode === 'mirror' && os === 'macos' && <label className="flex items-center gap-1.5" title="The PC plays its own sound in Mirror mode; Moonlight still sends a copy here, so this computer is muted for the stream and un-muted afterwards"><input type="checkbox" checked={muteHere} onChange={(e) => setMuteHere(e.target.checked)} /> Mute this computer while streaming</label>}
+        <label className={`flex items-center gap-1.5 ${useCodec === 'H.264' ? 'opacity-50' : ''}`} title={useCodec === 'H.264' ? 'H.264 can’t carry HDR: pick HEVC or AV1' : 'HDR needs the PC’s screen to have HDR switched on in Windows (in Headless: a virtual display that offers HDR) and a screen here that can show it. If either can’t, Moonlight streams normal colour.'}><input type="checkbox" checked={hdr && useCodec !== 'H.264'} disabled={useCodec === 'H.264'} onChange={(e) => setHdr(e.target.checked)} /> HDR{useCodec === 'H.264' ? ' (needs HEVC or AV1)' : ''}</label>
         <label className="flex items-center gap-1.5" title="Moonlight draws decode time, dropped frames and network delay over the stream: the first thing to look at when it lags"><input type="checkbox" checked={overlay} onChange={(e) => setOverlay(e.target.checked)} /> Show Moonlight’s performance overlay</label>
         <label className="flex items-center gap-1.5">Run it on
           <select className={sel} value={os} onChange={(e) => setOs(e.target.value as LocalOS)}><option value="macos">macOS</option><option value="linux">Linux</option><option value="windows">Windows</option></select></label>

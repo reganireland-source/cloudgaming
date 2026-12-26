@@ -777,3 +777,60 @@ func TestVirtualDisplaySetupKeyOnALocalPC(t *testing.T) {
 		t.Errorf("V should copy the install command, notice was %q", h.m.notice)
 	}
 }
+
+func TestHDROnByDefaultForYourOwnPC(t *testing.T) {
+	h := newHarness(t, 140, 40)
+	h.m.authed = true
+	h.exec(h.m.afterLogin())
+	h.poll()
+	for i := 0; i < 3; i++ {
+		h.key("down")
+	}
+	h.poll()
+	h.key("m")
+	p := h.m.ml
+	if p == nil || !p.local {
+		t.Fatal("launcher should be open for the local PC")
+	}
+	has := func(cmd, flag string) bool {
+		for _, a := range strings.Fields(cmd) {
+			if a == flag {
+				return true
+			}
+		}
+		return false
+	}
+	if !has(p.command(), "--hdr") || has(p.command(), "--no-hdr") {
+		t.Errorf("HDR should be on by default for your own PC: %s", p.command())
+	}
+	if !strings.Contains(h.view(), "HDR") {
+		t.Error("the launcher should show an HDR row")
+	}
+	p.hdr = false
+	if !has(p.command(), "--no-hdr") {
+		t.Errorf("turning HDR off should say --no-hdr: %s", p.command())
+	}
+	p.hdr = true
+	for i, c := range localCodecs {
+		if c == "H.264" {
+			p.codecIx = i
+		}
+	}
+	if !has(p.command(), "--no-hdr") || has(p.command(), "--hdr") {
+		t.Errorf("H.264 can't carry HDR, so it must be off: %s", p.command())
+	}
+}
+
+func TestHDROffByDefaultOnCloudMachines(t *testing.T) {
+	st := mlSettings{W: 2560, H: 1440, FPS: 60, Kbps: 12000, Codec: "HEVC"}
+	if strings.Contains(strings.Join(streamArgs("1.2.3.4", "Desktop", st), " "), "--hdr ") {
+		t.Error("cloud settings without HDR should not ask for it")
+	}
+	st.HDR = true
+	if !strings.Contains(strings.Join(streamArgs("1.2.3.4", "Desktop", st), " "), "--hdr") {
+		t.Error("HDR on should ask for --hdr")
+	}
+	if (&mlPanel{}).hdr {
+		t.Error("a cloud panel starts with HDR off")
+	}
+}

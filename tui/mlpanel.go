@@ -78,6 +78,7 @@ type mlSettings struct {
 	Local           bool // your own PC: audio and screens follow the Mirror / Headless mode
 	Mirror          bool // Mirror: the PC keeps its screens and plays its own sound; else Headless
 	Overlay         bool // Moonlight's performance overlay
+	HDR             bool // 10-bit HDR (off whenever the codec is H.264, which can't carry it)
 }
 
 func (s mlSettings) summary() string {
@@ -145,6 +146,7 @@ type mlPanel struct {
 	wake      bool
 	mute      bool
 	overlay   bool
+	hdr       bool
 	virtual   bool // the PC reports a virtual display (Headless needs one)
 	virtKnown bool
 
@@ -200,6 +202,7 @@ func newMLPanelFor(m *model, name, host, quality string, big bool, lp *LocalMach
 		}
 	}
 	p.apps = streamApps
+	p.hdr = pf.CloudHDR
 	if lp != nil {
 		p.apps = localApps
 		p.id, p.mac, p.away = lp.ID, lp.Mac, lp.AwayOK
@@ -216,6 +219,7 @@ func newMLPanelFor(m *model, name, host, quality string, big bool, lp *LocalMach
 		p.wake = !pf.NoWake && p.mac != ""
 		p.mute = !pf.NoMute
 		p.overlay = !pf.NoOverlay
+		p.hdr = !pf.NoHDR
 		if d, ok := lp.Status["display"].(map[string]any); ok {
 			p.virtual, _ = d["virtual"].(bool)
 			p.virtKnown = true
@@ -247,6 +251,22 @@ func (p *mlPanel) buildFields(m *model) []mlField {
 		}
 		return "Full screen"
 	}, func(int) tea.Cmd { p.windowed = !p.windowed; return nil }}
+	hdr := mlField{"HDR", func() string {
+		codecOK := !p.local || localCodecs[p.codecIx] != "H.264"
+		switch {
+		case !codecOK:
+			return "Off · needs HEVC or AV1 (H.264 can't carry HDR)"
+		case p.local && p.hdr && p.mode == "headless":
+			return "On · the virtual display must offer HDR (else normal colour)"
+		case p.local && p.hdr:
+			return "On · needs HDR switched on in Windows for the PC's screen"
+		case p.local:
+			return "Off"
+		case p.hdr:
+			return "On · these machines can't make HDR, so normal colour"
+		}
+		return "Off · these machines can't make HDR"
+	}, func(int) tea.Cmd { p.hdr = !p.hdr; return nil }}
 	if !p.local {
 		return []mlField{app,
 			{"Quality", func() string {
@@ -257,7 +277,7 @@ func (p *mlPanel) buildFields(m *model) []mlField {
 				}
 				return t
 			}, func(d int) tea.Cmd { p.presetIx = cycle(p.presetIx, d, len(p.presets)); return nil }},
-			screen, display}
+			screen, display, hdr}
 	}
 	conn := mlField{"Connection", func() string {
 		if p.connIx == 0 {
@@ -327,7 +347,7 @@ func (p *mlPanel) buildFields(m *model) []mlField {
 		return onOff(p.mute) + " while streaming"
 	}, func(int) tea.Cmd { p.mute = !p.mute; return nil }}
 	overlay := mlField{"Performance overlay", func() string { return onOff(p.overlay) }, func(int) tea.Cmd { p.overlay = !p.overlay; return nil }}
-	return []mlField{app, conn, screen, fps, codec, mode, display, wake, mute, overlay}
+	return []mlField{app, conn, screen, fps, codec, hdr, mode, display, wake, mute, overlay}
 }
 
 func (p *mlPanel) app() string { return p.apps[p.appIx] }
@@ -354,7 +374,7 @@ func (p *mlPanel) settings() mlSettings {
 		if kbps == 0 { // about 0.15 bit per pixel per frame
 			kbps = int(math.Min(150000, math.Max(8000, math.Round(float64(w*h*fps)*0.15/1000/500)*500)))
 		}
-		return mlSettings{W: w, H: h, FPS: fps, Kbps: kbps, Codec: codec, Windowed: p.windowed, Local: true, Mirror: p.mode == "mirror", Overlay: p.overlay}
+		return mlSettings{W: w, H: h, FPS: fps, Kbps: kbps, Codec: codec, Windowed: p.windowed, Local: true, Mirror: p.mode == "mirror", Overlay: p.overlay, HDR: p.hdr && codec != "H.264"}
 	}
 	k := p.presets[p.presetIx]
 	base := streamPresets[k]
@@ -376,7 +396,7 @@ func (p *mlPanel) settings() mlSettings {
 	scale := math.Min(maxScale, math.Max(0.6, float64(fw*fh)/float64(bw*bh)))
 	kbps := int(math.Round(float64(base.kbps)*scale/500) * 500)
 	capped := (sc.w > capW || sc.h > capH) && fw*fh < sc.w*sc.h && (fw == capW || fh == capH)
-	return mlSettings{W: fw, H: fh, FPS: base.fps, Kbps: kbps, Codec: base.codec, Windowed: p.windowed, Capped: capped}
+	return mlSettings{W: fw, H: fh, FPS: base.fps, Kbps: kbps, Codec: base.codec, Windowed: p.windowed, Capped: capped, HDR: p.hdr && base.codec != "H.264"}
 }
 
 func (p *mlPanel) command() string {
@@ -453,6 +473,9 @@ func (m *model) rememberML() {
 			pf.Conn = localConns[p.connIx-1].id
 		}
 		pf.NoWake, pf.NoMute, pf.NoOverlay = p.mac != "" && !p.wake, !p.mute, !p.overlay
+		pf.NoHDR = !p.hdr
+	} else {
+		pf.CloudHDR = p.hdr
 	}
 	m.cfg.Moonlight = pf
 	_ = saveConfig(m.cfg)

@@ -79,6 +79,11 @@ func streamArgs(host, app string, st mlSettings) []string {
 		"--resolution", fmt.Sprintf("%dx%d", st.W, st.H), "--fps", fmt.Sprint(st.FPS), "--bitrate", fmt.Sprint(st.Kbps),
 		"--video-codec", st.Codec, "--display-mode", mode, "--audio-config", "stereo",
 		"--game-optimization", "--quit-after", "--no-multi-controller"}
+	if st.HDR { // 10-bit HDR: needs HEVC or AV1, a PC that can make it and a screen here that can show it; otherwise Moonlight streams normal colour
+		args = append(args, "--hdr")
+	} else {
+		args = append(args, "--no-hdr")
+	}
 	if st.Local { // where the sound goes: Mirror plays on the PC, Headless plays here
 		if st.Mirror {
 			args = append(args, "--audio-on-host", "--absolute-mouse")
