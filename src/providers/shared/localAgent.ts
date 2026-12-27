@@ -38,7 +38,7 @@ import crypto from 'crypto';
 export const AGENT_PS1 = String.raw`# GGGH agent for a local Windows PC. Connects out to GGGH; opens nothing.
 param([string]$Mode = 'service', [string]$Sid = '', [int]$Port = 22, [string]$TargetHost = '127.0.0.1')
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '19'
+$AgentVersion = '20'
 $Dir = Join-Path $env:ProgramData 'GGGH'
 $DispDir = Join-Path $Dir 'display'
 $Log = Join-Path $Dir 'agent.log'
@@ -825,8 +825,53 @@ function Get-VirtualInfo {
   return $script:vdCache
 }
 
+# The virtual display offers only the sizes listed in its vdd_settings.xml. When Headless is asked for one
+# it lacks (3320x2160, say), add it at the refresh rates the file already uses (plus the requested one),
+# then reload the driver so it reads the file. The original is kept once as .gggh-bak.
+function Ensure-VddSize($w, $h, $fps) {
+  $cfg = 'C:\VirtualDisplayDriver\vdd_settings.xml'
+  if (-not (Test-Path $cfg) -or $w -lt 640 -or $h -lt 480 -or $w -gt 8192 -or $h -gt 8192) { return $null }
+  try {
+    [xml]$x = Get-Content $cfg -Raw
+    $list = $x.SelectSingleNode('//resolutions')
+    if (-not $list) { return $null }
+    $have = @($list.SelectNodes('resolution') | Where-Object { [int]$_.width -eq $w -and [int]$_.height -eq $h })
+    if ($have.Count) { return $null }
+    $rates = @($list.SelectNodes('resolution') | ForEach-Object { [int]$_.refresh_rate } | Where-Object { $_ -gt 0 })
+    if ($fps -ge 24 -and $fps -le 360) { $rates += $fps }
+    $rates = @($rates | Sort-Object -Unique)
+    if (-not $rates.Count) { $rates = @(60) }
+    if (-not (Test-Path ($cfg + '.gggh-bak'))) { Copy-Item $cfg ($cfg + '.gggh-bak') -Force }
+    foreach ($r in $rates) {
+      $n = $x.CreateElement('resolution')
+      foreach ($pair in @(@('width', $w), @('height', $h), @('refresh_rate', $r))) {
+        $e = $x.CreateElement($pair[0]); $e.InnerText = [string]$pair[1]; [void]$n.AppendChild($e)
+      }
+      [void]$list.AppendChild($n)
+    }
+    $x.Save($cfg)
+    $vd = @(Get-PnpDevice -Class Display -ErrorAction Stop | Where-Object { $_.InstanceId -like 'ROOT\DISPLAY*' })
+    $vd | ForEach-Object { Disable-PnpDevice -InstanceId $_.InstanceId -Confirm:$false -ErrorAction SilentlyContinue }
+    Start-Sleep -Seconds 2
+    $vd | ForEach-Object { Enable-PnpDevice -InstanceId $_.InstanceId -Confirm:$false -ErrorAction SilentlyContinue }
+    for ($i = 0; $i -lt 10; $i++) {
+      Start-Sleep -Seconds 1; Beat
+      if (@(Get-PnpDevice -Class Display -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -like 'ROOT\DISPLAY*' -and $_.Status -eq 'OK' }).Count) { break }
+    }
+    Start-Sleep -Seconds 2
+    $script:vdCache = $null
+    Log ('virtual display: added {0}x{1} at {2} Hz to vdd_settings.xml and reloaded the driver' -f $w, $h, ($rates -join '/'))
+    return ('Added {0}x{1} to the virtual display''s size list. ' -f $w, $h)
+  } catch {
+    Log ('virtual display: could not add {0}x{1}: {2}' -f $w, $h, $_.Exception.Message)
+    return $null
+  }
+}
+
 function Run-Headless($c) {
+  $added = Ensure-VddSize ([int]$c.args.width) ([int]$c.args.height) ([int]$c.args.fps)
   $r = Do-Display $c 'headless'
+  if ($added) { $r = @($r[0], ($added + [string]$r[1])) }
   if ($r[0]) {
     $pp = Do-PowerPlan 'high'
     $changed = ($pp[0] -and ([string]$pp[1] -notmatch 'already'))
