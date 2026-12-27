@@ -38,7 +38,7 @@ import crypto from 'crypto';
 export const AGENT_PS1 = String.raw`# GGGH agent for a local Windows PC. Connects out to GGGH; opens nothing.
 param([string]$Mode = 'service', [string]$Sid = '', [int]$Port = 22, [string]$TargetHost = '127.0.0.1')
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '21'
+$AgentVersion = '22'
 $Dir = Join-Path $env:ProgramData 'GGGH'
 $DispDir = Join-Path $Dir 'display'
 $Log = Join-Path $Dir 'agent.log'
@@ -405,8 +405,105 @@ function Last-Match($lines, $pattern) {
   return $m
 }
 
+# The game's own frame rate, from Intel's PresentMon (open source; it listens to Windows' own frame events and
+# doesn't touch the game). Fetched once, pinned to one version and checksum. Only runs while somebody streams:
+# each round records 10 seconds in the background, and the next round reads them, so nothing here waits.
+$PmExe = Join-Path $Dir 'PresentMon-2.6.1-x64.exe'
+$PmUrl = 'https://github.com/GameTechDev/PresentMon/releases/download/v2.6.1/PresentMon-2.6.1-x64.exe'
+$PmSha = '809c339627136cb618b1c702a330045614d90bed42a9a4c74f0d817d8142845a'
+$PmCsv = Join-Path $Dir 'frames.csv'
+# Programs that draw to the screen but aren't the game.
+$PmSkip = '^(dwm|csrss|explorer|sunshine|steam|steamwebhelper|chrome|msedge|msedgewebview2|firefox|zen|brave|opera|discord|slack|spotify|teams|ms-teams|search(host|app)|startmenuexperiencehost|shellexperiencehost|shellhost|textinputhost|applicationframehost|systemsettings|lockapp|widgets|taskmgr|windowsterminal|powershell|code|obs64|rtss.*|gamebar.*|nvidia.*|nvcontainer|epicgameslauncher|epicwebhelper|battle\.net|galaxyclient|eadesktop|ealauncher|ubisoftconnect|upc|<.*)(\.exe)?$'
+
+function Ensure-PresentMon {
+  # Checked before every run: this service has full rights, so it only ever starts this exact file.
+  if ((Hash-Of $PmExe) -eq $PmSha) { return $true }
+  if ($script:pmTried -and ((Get-Date) - $script:pmTried).TotalHours -lt 6) { return $false }
+  $script:pmTried = Get-Date
+  $new = $PmExe + '.new'
+  try {
+    Invoke-WebRequest -UseBasicParsing -Uri $PmUrl -OutFile $new -TimeoutSec 60
+    if ((Hash-Of $new) -ne $PmSha) { throw 'the download does not match its checksum' }
+    Move-Item $new $PmExe -Force
+    Log 'frame rates: PresentMon 2.6.1 installed'
+    return $true
+  } catch {
+    Remove-Item $new -Force -ErrorAction SilentlyContinue
+    Log ('frame rates: could not get PresentMon: ' + $_.Exception.Message)
+    return $false
+  }
+}
+
+# PresentMon's CSV as one game: n name, f average fps, p1 1% low, lo slowest second, ft worst frame (ms), sc stutters a minute.
+function Read-Frames($lines) {
+  $lines = @($lines)
+  if ($lines.Count -lt 30) { return $null }
+  $h = @(([string]$lines[0]).Trim() -split ',')
+  $ia = -1; $ip = -1; $is = -1; $ib = -1
+  for ($i = 0; $i -lt $h.Count; $i++) {
+    if ($h[$i] -eq 'Application') { $ia = $i } elseif ($h[$i] -eq 'ProcessID') { $ip = $i } elseif ($h[$i] -eq 'SwapChainAddress') { $is = $i } elseif ($h[$i] -eq 'msBetweenPresents') { $ib = $i }
+  }
+  if ($ia -lt 0 -or $ip -lt 0 -or $is -lt 0 -or $ib -lt 0) { return $null }
+  $by = @{}
+  for ($i = 1; $i -lt $lines.Count; $i++) {
+    $c = ([string]$lines[$i]) -split ','
+    if ($c.Count -le $ib -or $c[$ia] -match $PmSkip) { continue }
+    $ms = N $c[$ib]
+    if ($null -eq $ms -or $ms -le 0) { continue }
+    $k = $c[$ia] + '|' + $c[$ip] + '|' + $c[$is]
+    if (-not $by.ContainsKey($k)) { $by[$k] = New-Object 'System.Collections.Generic.List[double]' }
+    $by[$k].Add($ms)
+  }
+  $best = $null
+  foreach ($k in @($by.Keys)) { if ($null -eq $best -or $by[$k].Count -gt $by[$best].Count) { $best = $k } }
+  if ($null -eq $best -or $by[$best].Count -lt 30) { return $null }
+  $t = $by[$best].ToArray()
+  $sum = 0.0; $sec = 0.0; $n = 0; $low = $null
+  foreach ($v in $t) {
+    $sum += $v; $sec += $v; $n++
+    if ($sec -ge 1000) { $r = 1000.0 * $n / $sec; if ($null -eq $low -or $r -lt $low) { $low = $r }; $sec = 0.0; $n = 0 }
+  }
+  $z = $t.Clone(); [Array]::Sort($z)
+  $med = $z[[int][Math]::Floor($z.Length / 2)]
+  $p99 = $z[[int][Math]::Floor(($z.Length - 1) * 0.99)]
+  $st = 0; foreach ($v in $t) { if ($v -gt 2.5 * $med -and $v -gt $med + 8) { $st++ } }
+  return @{
+    n = (($best -split '\|')[0] -replace '\.exe$', ''); f = [Math]::Round(1000.0 * $t.Length / $sum, 1); p1 = [Math]::Round(1000.0 / $p99, 1)
+    lo = $(if ($null -ne $low) { [Math]::Round($low, 1) } else { $null }); ft = [Math]::Round($z[$z.Length - 1], 1); sc = [Math]::Round($st * 60000.0 / $sum, 1)
+  }
+}
+
+function Get-GameFps($streaming) {
+  $out = $null
+  if ($script:pm) {
+    if (-not $script:pm.HasExited) {
+      if (((Get-Date) - $script:pmAt).TotalSeconds -lt 60) { return $script:pmLast }
+      try { $script:pm.Kill() } catch { }
+    } elseif ($streaming -and (Test-Path $PmCsv)) {
+      try { $out = Read-Frames ([IO.File]::ReadAllLines($PmCsv)) } catch { Log ('frame rates: ' + $_.Exception.Message) }
+    }
+    $script:pm = $null
+  }
+  $script:pmLast = $out
+  if ($streaming -and (Ensure-PresentMon)) {
+    Remove-Item $PmCsv -Force -ErrorAction SilentlyContinue
+    $a = '--output_file "{0}" --timed 10 --terminate_after_timed --stop_existing_session --session_name GGGH --no_console_stats --no_track_gpu --no_track_input --v1_metrics' -f $PmCsv
+    $script:pm = Start-Process -FilePath $PmExe -ArgumentList $a -WindowStyle Hidden -PassThru
+    $script:pmAt = Get-Date
+  }
+  return $out
+}
+
 function Get-Extras($streaming) {
   $x = @{}
+  try { $gf = Get-GameFps $streaming; if ($gf) { $x.game = $gf } } catch { Log ('frame rates: ' + $_.Exception.Message) }
+  if ($streaming) {
+    # What can hold the game or the stream back: encoder load, GPU clocks and why they are held down, the screen's refresh rate.
+    try { $e = Smi-Enc; if ($e -and $null -ne $e.enc) { $x.encPct = $e.enc } } catch { }
+    try { $q = Smi 'clocks.gr,clocks.max.gr'; if ($q -and $q.Count -ge 2) { $x.gpuClock = @((N $q[0]), (N $q[1])) } } catch { }
+    try { $q = Smi 'clocks_throttle_reasons.active'; if ($q -and [string]$q[0] -match '^0x[0-9a-fA-F]+$') { $x.throttle = [string]$q[0] } } catch { }
+    try { $hz = [int](Get-CimInstance Win32_VideoController -ErrorAction Stop | Measure-Object -Property CurrentRefreshRate -Maximum).Maximum; if ($hz -gt 0) { $x.screenHz = $hz } } catch { }
+  }
   try {
     $cores = @(Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -ErrorAction Stop | Where-Object { $_.Name -ne '_Total' })
     if ($cores.Count) { $x.cores = $cores.Count; $x.topCore = [int](($cores | Measure-Object -Property PercentProcessorTime -Maximum).Maximum) }

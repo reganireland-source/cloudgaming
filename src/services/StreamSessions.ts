@@ -32,7 +32,7 @@ export interface Summary {
   game: { name: string; fps: number; low1: number | null; lowest: number | null; worstMs: number | null; stuttersPerMin: number | null } | null;
   sentFps: number | null; encodeMs: number | null; encoderPct: number | null; mbps: number | null;
   gpu: number | null; gpuPeak: number | null; gpuTemp: number | null; vramPct: number | null; topCore: number | null; cpu: number | null; ramPct: number | null;
-  pingMs: number | null; jitterMs: number | null; lossPct: number | null; screen: string | null; encoder: string | null;
+  pingMs: number | null; jitterMs: number | null; lossPct: number | null; screenHz: number | null; throttled: number | null; screen: string | null; encoder: string | null;
 }
 export interface Step { key: 'game' | 'sent' | 'received' | 'shown'; label: string; fps: number | null; note: string }
 export interface Verdict {
@@ -66,6 +66,11 @@ export function parseMoonlight(text: string): ClientStats | null {
   return isNum(c.received) ? c : null;
 }
 
+function throttleShare(xs: unknown[]): number | null {
+  const m = xs.filter((v): v is string => typeof v === 'string' && /^0x[0-9a-f]+$/i.test(v)).map((v) => parseInt(v.slice(-8), 16));
+  return m.length ? Math.round((m.filter((v) => v & 0xea).length / m.length) * 100) : null;
+}
+
 export function summarise(all: TelemetrySample[]): Summary | null {
   const xs = all.filter(streaming);
   if (!xs.length) return null;
@@ -87,7 +92,9 @@ export function summarise(all: TelemetrySample[]): Summary | null {
     gpu: avg(g('u')), gpuPeak: max([...g('u'), ...g('um')]), gpuTemp: max(g('tp')),
     vramPct: max(xs.map((s) => (isNum(s.g?.vu) && isNum(s.g?.vt) && s.g!.vt ? Math.round(((s.g!.vu as number) / (s.g!.vt as number)) * 100) : null))),
     topCore: avg(xs.map((s) => s.cc?.[0])), cpu: avg(xs.map((s) => s.c)), ramPct: max(xs.map((s) => (s.m?.[1] ? Math.round((s.m[0] / s.m[1]) * 100) : null))),
-    pingMs: avg(xs.map((s) => s.rt?.r)), jitterMs: avg(xs.map((s) => s.rt?.j)), lossPct: avg(xs.map((s) => s.rt?.l)), screen: ss?.r || null, encoder: ss?.e || null,
+    pingMs: avg(xs.map((s) => s.rt?.r)), jitterMs: avg(xs.map((s) => s.rt?.j)), lossPct: avg(xs.map((s) => s.rt?.l)), screenHz: max(g('hz')),
+    // Share of the time the GPU was held back by heat or power (0x2 power cap, 0x8 / 0x20 / 0x40 / 0x80 slowdowns).
+    throttled: throttleShare(g('th')), screen: ss?.r || null, encoder: ss?.e || null,
   };
 }
 
@@ -107,7 +114,7 @@ export function framePath(kind: Kind, s: Summary | null, c: ClientStats | null, 
   const lost = r1((c?.netDropPct ?? 0) + (c?.jitterDropPct ?? 0));
   return [
     { key: 'game', label: 'Game renders', fps: s?.game?.fps ?? null,
-      note: s?.game ? [s.game.name, isNum(s.game.low1) ? `1% low ${Math.round(s.game.low1)}` : ''].filter(Boolean).join(' · ') : kind === 'local' ? 'Windows PCs don’t report the game’s own fps' : 'no game running' },
+      note: s?.game ? [s.game.name, isNum(s.game.low1) ? `1% low ${Math.round(s.game.low1)}` : ''].filter(Boolean).join(' · ') : kind === 'local' ? 'no game seen (needs a Windows PC with agent 22 or newer)' : 'no game running' },
     { key: 'sent', label: 'Machine sends', fps: sentOf(s, c),
       note: [target ? `stream set to ${target}` : 'stream setting not known', isNum(s?.encodeMs) ? `${s!.encodeMs} ms to encode` : ''].filter(Boolean).join(' · ') },
     { key: 'received', label: 'Reaches you', fps: c?.received ?? null, note: c ? `${lost}% lost on the way` : later },
@@ -139,9 +146,10 @@ export function diagnose(kind: Kind, s: Summary | null, c: ClientStats | null, l
     if (game.fps < target * 0.95) {
       const gpu = (s!.gpu ?? 0) >= 90, core = (s!.topCore ?? 0) >= 88;
       const why = `The game draws ${f(game.fps)} fps, under the ${target} the stream is set to. `;
-      if (gpu) return { limit: 'game', ok: false, title: `The game, held back by the GPU (${f(s!.gpu!)}% busy)`, why: why + 'The stream can’t show frames that were never drawn.', fixes: ['Lower the game’s graphics settings or resolution, or turn on DLSS / FSR', ...(kind === 'cloud' ? ['Use a machine with a bigger GPU'] : [])] };
+      const hot = (s!.throttled ?? 0) >= 30 ? [`The GPU was slowed by heat or its power limit ${s!.throttled}% of the time: check cooling`] : [];
+      if (gpu) return { limit: 'game', ok: false, title: `The game, held back by the GPU (${f(s!.gpu!)}% busy)`, why: why + 'The stream can’t show frames that were never drawn.', fixes: [...hot, 'Lower the game’s graphics settings or resolution, or turn on DLSS / FSR', ...(kind === 'cloud' ? ['Use a machine with a bigger GPU'] : [])] };
       if (core) return { limit: 'game', ok: false, title: `The game, held back by one CPU core (${f(s!.topCore!)}% busy)`, why: why + 'The GPU is waiting for the processor, so a bigger GPU won’t help.', fixes: ['Lower CPU-heavy settings: crowds, physics, view distance', ...(kind === 'cloud' ? ['Use a machine with faster cores (more cores won’t help)'] : [])] };
-      return { limit: 'game', ok: false, title: 'The game’s own frame limit', why: why + `Neither the GPU (${f(s!.gpu ?? 0)}%) nor the CPU is busy, so a cap, v-sync or a loading screen is the likely reason.`, fixes: ['Turn off v-sync and any frame cap in the game', `Or set the cap to ${target}`] };
+      return { limit: 'game', ok: false, title: 'The game’s own frame limit', why: why + `Neither the GPU (${f(s!.gpu ?? 0)}%) nor the CPU is busy, so a cap, v-sync or a loading screen is the likely reason.`, fixes: [...(isNum(s!.screenHz) && s!.screenHz < target * 0.95 ? [`The PC’s screen runs at ${s!.screenHz} Hz, which caps a game with v-sync: raise it to ${target} Hz or more`] : []), 'Turn off v-sync and any frame cap in the game', `Or set the cap to ${target}`] };
     }
     if (isNum(sent) && sent < target * 0.85) {
       return { limit: 'encoder', ok: false, title: 'Capturing and encoding the picture', why: `The game draws ${f(game.fps)} fps but the machine only sends ${f(sent)}, with the stream set to ${target}.`,

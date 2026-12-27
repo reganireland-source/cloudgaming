@@ -302,6 +302,10 @@ export function sampleFromStatus(st: any): Record<string, unknown> {
     for (const [k, v] of pairs) { const n = numOr(v); if (n !== undefined) g[k] = n; }
     const pc = st?.pcie && typeof st.pcie === 'object' ? st.pcie : null;
     if (pc) for (const [k, v] of [['lg', pc.lg], ['lx', pc.lx], ['lw', pc.lw], ['lm', pc.lm]] as Array<[string, unknown]>) { const n = numOr(v); if (n !== undefined) g[k] = n; }
+    const eu = numOr(st?.encPct); if (eu !== undefined) g.eu = eu;
+    if (Array.isArray(st?.gpuClock)) { const [cl, cx] = st.gpuClock.map(numOr); if (cl !== undefined && cx !== undefined) { g.cl = cl; g.cx = cx; } }
+    if (typeof st?.throttle === 'string' && /^0x[0-9a-f]{1,16}$/i.test(st.throttle)) g.th = st.throttle;
+    const hz = numOr(st?.screenHz); if (hz !== undefined) g.hz = hz;
     const fan = numOr(st?.fan); if (fan !== undefined) g.fs = fan;
     out.g = g;
   }
@@ -314,6 +318,12 @@ export function sampleFromStatus(st: any): Record<string, unknown> {
     const rt: Record<string, number> = {};
     for (const k of ['r', 'j', 'l', 'o']) { const n = numOr(st.rtt[k]); if (n !== undefined) rt[k] = n; }
     if (Object.keys(rt).length) out.rt = rt;
+  }
+  // The game's own frame rate (PresentMon), in the shape the cloud machines report it.
+  if (st?.game && typeof st.game === 'object' && typeof st.game.n === 'string' && numOr(st.game.f) !== undefined) {
+    const gf: Record<string, unknown> = { n: st.game.n.slice(0, 60) };
+    for (const k of ['f', 'lo', 'ft', 'p1', 'sc']) gf[k] = numOr(st.game[k]) ?? null;
+    out.gf = gf;
   }
   if (Array.isArray(st?.gpuProcs)) {
     out.gp = st.gpuProcs.slice(0, 4).filter((p: unknown) => Array.isArray(p) && typeof p[0] === 'string')
@@ -520,7 +530,7 @@ export async function localTelemetry(userId: string, id: string, minutes = 60) {
   // The same checks the cloud machines get, for the stats both report.
   if (online && latest) {
     const known = new Set(alerts.map((a) => a.key));
-    for (const a of alertsFor(latest as any)) if (['neterr', 'loss', 'latency', 'jitter', 'disklat', 'pcie', 'core'].includes(a.key) && !known.has(a.key)) alerts.push(a);
+    for (const a of alertsFor(latest as any)) if (['neterr', 'loss', 'latency', 'jitter', 'disklat', 'pcie', 'core', 'throttle'].includes(a.key) && !known.has(a.key)) alerts.push(a);
   }
   const note = online ? undefined : (row.last_seen_at ? 'The PC is off, asleep or cannot reach GGGH. The charts show its last readings.' : 'This PC has not connected to GGGH yet.');
   if (latest?.ss) latest.ss = { ...latest.ss, f: null }; // older samples still carry the misread value
