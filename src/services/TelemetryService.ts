@@ -24,6 +24,7 @@ import { query } from '../config/database';
 import { providerFor } from './CredentialService';
 import type { TelemetrySample } from '../providers/shared/setupScript';
 import { CATALOGS } from '../providers/registry';
+import { liveFrames } from './StreamSessions';
 
 export interface TelemetryAlert { level: 'critical' | 'warning' | 'info'; key: string; text: string }
 
@@ -170,7 +171,7 @@ async function usageFor(machine: any, latest: TelemetrySample) {
 /** The Monitor view for one machine. */
 export async function live(userId: string, machine: any, minutes = 30): Promise<{
   samples: TelemetrySample[]; latest: TelemetrySample | null; alerts: TelemetryAlert[]; readAt: string | null; note?: string;
-  usage?: unknown; egressPerGb?: number; diskFullDays?: number;
+  frames?: unknown; usage?: unknown; egressPerGb?: number; diskFullDays?: number;
 }> {
   const mins = Math.max(5, Math.min(7 * 24 * 60, Math.round(minutes) || 30));
   let note: string | undefined;
@@ -205,9 +206,13 @@ export async function live(userId: string, machine: any, minutes = 30): Promise<
     const ss = (await query(`SELECT data->'ss' AS ss FROM machine_telemetry WHERE machine_id = $1 AND data ? 'ss' AND data->'ss' <> 'null'::jsonb AND t > NOW() - INTERVAL '3 hours' ORDER BY t DESC LIMIT 1`, [machine.id])).rows[0]?.ss;
     if (ss) latest.ss = ss;
   }
+  // The agent's stream "fps" is misread from Sunshine's log ("~30fps (33 ms)"): the real setting comes with the session.
+  if (latest?.ss) latest.ss = { ...latest.ss, f: null };
+  const recent = latest?.g?.es ? (await query('SELECT data FROM machine_telemetry WHERE machine_id = $1 AND t > NOW() - INTERVAL \'5 minutes\' ORDER BY t', [machine.id])).rows.map((r: any) => r.data as TelemetrySample) : [];
+  const frames = await liveFrames('cloud', machine.id, recent);
   const extras = latest ? await usageFor(machine, latest) : {};
   const at = lastRead.get(machine.id);
-  return { samples: rows, latest, alerts: alertsFor(latest, latestRow[1]?.data || null), readAt: at ? new Date(at).toISOString() : null, ...extras, ...(note ? { note } : {}) };
+  return { samples: rows, latest, alerts: alertsFor(latest, latestRow[1]?.data || null), readAt: at ? new Date(at).toISOString() : null, frames, ...extras, ...(note ? { note } : {}) };
 }
 
 /** Every minute: store new samples for each running machine; once an hour, drop rows older than 7 days. */

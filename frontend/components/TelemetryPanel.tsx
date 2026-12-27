@@ -15,6 +15,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiFetch } from '@/lib/auth';
+import StreamLog, { FramePath, type Frames } from './StreamLog';
 
 type G = Record<string, number | string | null>;
 interface Sample {
@@ -27,7 +28,7 @@ interface Sample {
 }
 interface Alert { level: 'critical' | 'warning' | 'info'; key: string; text: string }
 interface Usage { runningMin: number; streamingMin: number; idleMin: number; everStreamed: boolean; autoStopMin: number | null; costPerHour: number | null }
-interface Telemetry { samples: Sample[]; latest: Sample | null; alerts: Alert[]; readAt: string | null; note?: string; usage?: Usage; egressPerGb?: number; diskFullDays?: number }
+interface Telemetry { samples: Sample[]; latest: Sample | null; alerts: Alert[]; readAt: string | null; note?: string; frames?: Frames | null; usage?: Usage; egressPerGb?: number; diskFullDays?: number }
 const mins = (m: number) => (m >= 120 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`);
 const gbText = (v: number) => (v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2));
 
@@ -147,15 +148,14 @@ export default function TelemetryPanel({ machineId, status, compact = false, bas
         </Tile>
         {s.gf ? (
           <Tile label={`Game fps · ${s.gf.n}`} value={`${fmt(s.gf.f)} fps`} tone={s.gf.f != null && s.gf.f < 30 ? 'warn' : undefined}
-            sub={`low ${fmt(s.gf.lo)}${s.gf.p1 != null ? ` · 1% low ${fmt(s.gf.p1)}` : ''} · worst frame ${fmt(s.gf.ft, 0)} ms${s.gf.sc ? ` · ${s.gf.sc} stutters/min` : ''}${es ? ` · stream ${fmt(num(g?.ef))} fps` : ''}`}>
+            sub={`low ${fmt(s.gf.lo)}${s.gf.p1 != null ? ` · 1% low ${fmt(s.gf.p1)}` : ''} · worst frame ${fmt(s.gf.ft, 0)} ms${s.gf.sc ? ` · ${s.gf.sc} stutters/min` : ''}`}>
             <Spark samples={samples} pick={(x) => x.gf?.f ?? null} unit=" fps" />
           </Tile>
-        ) : (
-          <Tile label="Stream encoder" value={es ? (num(g?.ef) != null ? `${fmt(num(g?.ef))} fps` : 'streaming') : 'not streaming'}
-            sub={es ? `${es} session${es === 1 ? '' : 's'}${local ? '' : ` · ${fmt((num(g?.el) ?? 0) / 1000, 1)} ms encode · no game fps yet`}` : 'starts when Moonlight connects'}>
-            <Spark samples={samples} pick={(x) => (num(x.g?.es) ? num(x.g?.ef) : 0)} unit=" fps" />
-          </Tile>
-        )}
+        ) : null}
+        <Tile label="Stream fps (sent)" value={es ? (num(g?.ef) != null ? `${fmt(num(g?.ef))} fps` : 'streaming') : 'not streaming'}
+          sub={es ? `${es} session${es === 1 ? '' : 's'}${local ? '' : ` · ${fmt((num(g?.el) ?? 0) / 1000, 1)} ms encode`}` : 'starts when Moonlight connects'}>
+          <Spark samples={samples} pick={(x) => (num(x.g?.es) ? num(x.g?.ef) : 0)} unit=" fps" />
+        </Tile>
         <Tile label="CPU" value={`${fmt(s.c ?? null)}%`} tone={(s.cm ?? 0) >= 97 ? 'warn' : undefined} sub={`${s.cc ? `busiest core ${fmt(s.cc[0])}% of ${s.cc[1]}` : ''}${local ? '' : `${s.cc ? ' · ' : ''}peak ${fmt(s.cm ?? null)}% · load ${fmt(s.l ?? null, 1)}${s.ct != null ? ` · ${s.ct} °C` : ''}`}`}>
           <Spark samples={samples} pick={(x) => x.c ?? null} unit="%" max={100} />
         </Tile>
@@ -258,13 +258,20 @@ export default function TelemetryPanel({ machineId, status, compact = false, bas
           ))}
         </ul>
       )}
+      {data?.frames && (
+        <section aria-label="Frame rate, step by step" className="space-y-1.5">
+          <p className="label">Frame rate, step by step <span className="normal-case tracking-normal text-slate-500">· this stream, last 2 minutes</span></p>
+          <FramePath frames={data.frames} />
+        </section>
+      )}
       {s?.ss && (
         <p className="text-[0.72rem] text-slate-400 tabular-nums">
-          <span className="text-slate-500">Streaming now:</span>{' '}
+          <span className="text-slate-500">Machine&apos;s screen:</span>{' '}
           {[s.ss.r ? s.ss.r.replace('x', '×') + (s.ss.f ? ` @ ${s.ss.f} fps` : '') : s.ss.f ? `${s.ss.f} fps` : null, s.ss.e, s.ss.d ? `${s.ss.d}-bit` : null, s.ss.b != null ? `target ${s.ss.b} Mbit/s` : null].filter(Boolean).join(' · ')}
         </p>
       )}
       {tiles}
+      <StreamLog basePath={basePath || `/machines/${machineId}`} />
       {extra}
       {!compact && s && (
         <div className="grid gap-2 md:grid-cols-3 text-[0.72rem] text-slate-400">

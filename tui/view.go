@@ -199,7 +199,7 @@ func (m *model) hintPairs() [][2]string {
 	case m.screen == scrWizard && m.wiz != nil:
 		return m.wizardHints()
 	case m.screen == scrMachines && m.selectedLocal() != nil:
-		return append([][2]string{{"↑↓", "machine"}, {"m", "Moonlight launcher"}, {"M", "copy stream command"}, {"p", "pair Moonlight"}, {"X", "screens back on"}, {"V", "virtual display setup"}, {"o", "open Sunshine"}, {"C", "copy IP"}, {"w", "window"}, {"J K", "scroll"}, {"f", "show/hide failed"}, {"r", "refresh"}}, global...)
+		return append([][2]string{{"↑↓", "machine"}, {"m", "Moonlight launcher"}, {"M", "copy stream command"}, {"S", "stream log"}, {"p", "pair Moonlight"}, {"X", "screens back on"}, {"V", "virtual display setup"}, {"o", "open Sunshine"}, {"C", "copy IP"}, {"w", "window"}, {"J K", "scroll"}, {"f", "show/hide failed"}, {"r", "refresh"}}, global...)
 	case m.screen == scrMachines:
 		s := m.selected()
 		p := [][2]string{{"↑↓", "machine"}, {"←→", "tab"}, {"f", "show/hide failed"}}
@@ -208,7 +208,7 @@ func (m *model) hintPairs() [][2]string {
 			case s.Busy():
 				p = append(p, [2]string{"e", "rename"}, [2]string{"w", "window"}, [2]string{"J K", "scroll"})
 			case s.Status == "running":
-				p = append(p, [2]string{"x", "stop"}, [2]string{"z", "shelve"}, [2]string{"p", "pair Moonlight"}, [2]string{"m", "Moonlight launcher"}, [2]string{"M", "copy stream command"}, [2]string{"e", "rename"},
+				p = append(p, [2]string{"x", "stop"}, [2]string{"z", "shelve"}, [2]string{"p", "pair Moonlight"}, [2]string{"m", "Moonlight launcher"}, [2]string{"M", "copy stream command"}, [2]string{"S", "stream log"}, [2]string{"e", "rename"},
 					[2]string{"u", "update script"}, [2]string{"U", "update+restart"}, [2]string{"R", "resume setup"}, [2]string{"$", "spot/on-demand"},
 					[2]string{"y", "sync"}, [2]string{"D", "delete"}, [2]string{"w", "window"}, [2]string{"c", "copy password"}, [2]string{"v", "show password"},
 					[2]string{"C", "copy IP"}, [2]string{"o", "open Sunshine"}, [2]string{"J K", "scroll"})
@@ -418,7 +418,9 @@ func (m *model) localDetail(p *LocalMachine, w, h int) string {
 		m.vp.Height = 3
 	}
 	var body string
-	if !p.Online {
+	if m.showSess {
+		body = m.sessBody(p.ID, w-1)
+	} else if !p.Online {
 		body = sDim.Render("Offline: the GGGH agent on this PC is not reporting. Readings return when it is back.")
 	} else {
 		body = renderMonitor(m.localTele[p.ID], w-1, true, teleRanges[m.rangeIx].label)
@@ -588,7 +590,15 @@ func (m *model) detailView(s *Machine, w, h int) string {
 	return strings.Join(head, "\n") + "\n" + withMoreHint(m.vp)
 }
 
+func (m *model) sessBody(id string, w int) string {
+	r := m.sess[id]
+	return sessionsView(r.list, r.err, w)
+}
+
 func (m *model) detailContent(s *Machine, w int) string {
+	if m.showSess {
+		return m.sessBody(s.ID, w)
+	}
 	switch m.detail {
 	case tabMonitor:
 		switch s.Status {
@@ -908,6 +918,7 @@ func (m *model) helpView() string {
 		{"r", "restore a shelved machine · otherwise refresh"},
 		{"p", "pair Moonlight: picks a PIN and runs `moonlight pair` here"},
 		{"m / M", "Moonlight launcher (app, quality, your screen, full screen) / copy the stream command"},
+		{"S", "stream log: fps in the game, sent, received and shown, what limited each stream and how to fix it"},
 		{"u / U", "update the on-machine script / and restart"},
 		{"R", "resume an unfinished setup"},
 		{"e", "rename"},

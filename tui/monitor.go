@@ -87,6 +87,14 @@ func renderMonitorFit(t *Telemetry, width int, local bool, rangeLabel string, bu
 		}
 		out = append(out, alertLine(a, width))
 	}
+	if t.Frames != nil {
+		if fit {
+			out = append(out, sDim.Render("Frame rate ")+sText.Render(framesLine(t.Frames))+"  "+verdictLine(t.Frames.Verdict))
+			out[len(out)-1] = truncateAnsi(out[len(out)-1], width)
+		} else {
+			out = append(out, sectionTitle("FRAME RATE, STEP BY STEP")+sDim.Render("  this stream, last 2 min"), framesView(t.Frames, width))
+		}
+	}
 	if ss := s.SS; ss != nil && !(fit && budget < 16) {
 		var p []string
 		if ss.R != "" {
@@ -108,7 +116,7 @@ func renderMonitorFit(t *Telemetry, width int, local bool, rangeLabel string, bu
 			p = append(p, fmt.Sprintf("target %.0f Mbit/s", v))
 		}
 		if len(p) > 0 {
-			out = append(out, sDim.Render("Streaming now: ")+sText.Render(strings.Join(p, " · ")))
+			out = append(out, sDim.Render("Machine's screen: ")+sText.Render(strings.Join(p, " · ")))
 		}
 	}
 
@@ -194,7 +202,8 @@ func renderMonitorFit(t *Telemetry, width int, local bool, rangeLabel string, bu
 				}
 				return *x.GF.F, true
 			})})
-	} else {
+	}
+	{ // the stream's own rate: always shown, next to the game's, because they are different numbers
 		val, sub := "not streaming", "starts when Moonlight connects"
 		if es > 0 {
 			val = "streaming"
@@ -206,7 +215,7 @@ func renderMonitorFit(t *Telemetry, width int, local bool, rangeLabel string, bu
 				sub += fmt.Sprintf(" · %.1f ms encode", el/1000)
 			}
 		}
-		tiles = append(tiles, tile{title: "Stream encoder", value: val, sub: sub,
+		tiles = append(tiles, tile{title: "Stream fps (sent)", value: val, sub: sub,
 			trend: series(sm, func(x *Sample) (float64, bool) {
 				if e, _ := x.gnum("es"); e > 0 {
 					ef, _ := x.gnum("ef")

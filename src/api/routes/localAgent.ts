@@ -23,7 +23,7 @@
  */
 
 import { Router, Request, Response } from 'express';
-import { agentPoll, agentResult, launcherScreen, agentHeartbeat, agentReport, agentLive, launcherAddress } from '../../services/LocalMachineService';
+import { agentPoll, agentResult, launcherScreen, launcherSession, agentHeartbeat, agentReport, agentLive, launcherAddress } from '../../services/LocalMachineService';
 import { AGENT_SH, INSTALL_SH } from '../../providers/shared/localAgentUnix';
 import { AGENT_PS1, BOOT_PS1, INSTALL_PS1, VDISPLAY_PS1 } from '../../providers/shared/localAgent';
 
@@ -82,6 +82,13 @@ router.get('/address', async (req: Request, res: Response) => {
     const out = await launcherAddress(bearer(req));
     if (!out) return res.status(401).json({ error: 'Unknown token.' });
     res.json(out);
+  } catch { res.status(500).json({ error: 'Try again shortly.' }); }
+});
+
+router.post('/session', async (req: Request, res: Response) => {
+  try {
+    const out = await launcherSession(bearer(req), req.body || {});
+    res.status(out ? 200 : 401).json(out || { error: 'Unknown token.' });
   } catch { res.status(500).json({ error: 'Try again shortly.' }); }
 });
 

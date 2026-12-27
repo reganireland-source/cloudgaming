@@ -144,6 +144,31 @@ func (h *HTTPBackend) Telemetry(local bool, id string, minutes int) (*Telemetry,
 	return &out, err
 }
 
+func sessionsPath(local bool, id string) string {
+	if local {
+		return "/local-machines/" + id + "/sessions"
+	}
+	return "/machines/" + id + "/sessions"
+}
+
+func (h *HTTPBackend) Sessions(local bool, id string) ([]StreamSession, error) {
+	out := []StreamSession{}
+	err := h.call("GET", sessionsPath(local, id), nil, &out)
+	return out, err
+}
+
+func (h *HTTPBackend) StartSession(local bool, id string, launch map[string]any) (string, error) {
+	var out struct {
+		ID string `json:"id"`
+	}
+	err := h.call("POST", sessionsPath(local, id), launch, &out)
+	return out.ID, err
+}
+
+func (h *HTTPBackend) EndSession(local bool, id, sessionID, stats string) error {
+	return h.call("POST", sessionsPath(local, id)+"/"+sessionID+"/end", map[string]any{"stats": stats}, nil)
+}
+
 func (h *HTTPBackend) Connection(id string) (*Connection, error) {
 	var out Connection
 	err := h.call("GET", "/machines/"+id+"/connection", nil, &out)

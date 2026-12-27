@@ -45,6 +45,7 @@ import cron from 'node-cron';
 import { syncCostsJob, checkIdleJob, budgetAlertJob, autoShelveJob, refreshBillingActualsJob } from './SyncCosts';
 import { collectPerformanceMetricsJob } from './CollectPerformance';
 import { collectTelemetryJob } from '../services/TelemetryService';
+import { streamSessionsJob } from '../services/StreamSessions';
 
 /**
  * Initialize all background jobs
@@ -84,6 +85,11 @@ export function initializeJobs() {
   // its serial console; see src/services/TelemetryService.ts). Kept 7 days.
   cron.schedule('* * * * *', () => {
     collectTelemetryJob().catch(err => console.error('Telemetry job error:', err));
+  });
+
+  // Every 10 minutes: the log of streams (game fps, sent fps, what reached the player), from that telemetry.
+  cron.schedule('*/10 * * * *', () => {
+    streamSessionsJob().catch(err => console.error('Stream sessions job error:', err));
   });
 
   // Performance metrics: disabled — collectPerformanceMetricsJob only makes

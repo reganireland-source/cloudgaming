@@ -35,6 +35,7 @@ import { addonCatalog } from '../../providers/shared/addons';
 import { Router, Request, Response } from 'express';
 import { query } from '../../config/database';
 import { MachineRequestError, MachineService } from '../../services/MachineService';
+import { startSession, endSession, listSessions } from '../../services/StreamSessions';
 import { defaultNickname, uniqueNickname } from '../../services/Nickname';
 import { FriendlyCloudError } from '../../providers/errors';
 import { CATALOGS } from '../../providers/registry';
@@ -43,6 +44,13 @@ import { getSpotInfo, ON_RECLAIM } from '../../services/SpotPriceService';
 import { getSshAccess, setSshAccess, setSshKeys, createClipboardToken } from '../../services/SshAccessService';
 
 const router = Router();
+
+/** The machine's id, checked to be the caller's (404 otherwise). */
+const ownId = async (req: Request) => { 
+  const r = await query('SELECT 1 FROM machines WHERE id = $1 AND user_id = $2', [req.params.id, req.userId]);
+  if (!r.rows.length) throw new MachineRequestError(404, 'Machine not found.');
+  return req.params.id;
+ };
 
 /** Turn any error into the standard JSON error reply. */
 export function sendRouteError(res: Response, error: unknown, fallback: string) {
@@ -280,6 +288,18 @@ router.get('/:id/telemetry', async (req: Request, res: Response) => {
   } catch (error) {
     sendRouteError(res, error, 'Failed to read the machine\'s telemetry');
   }
+});
+
+// The log of streams: GET lists them (newest first) with the frame rate at each step and what limited it;
+// POST opens one from the device you play on, POST …/end closes it with Moonlight's own stats.
+router.get('/:id/sessions', async (req: Request, res: Response) => {
+  try { res.set('Cache-Control', 'no-store'); res.json(await listSessions(req.userId!, 'cloud', await ownId(req), Number(req.query.limit) || 20)); } catch (e) { sendRouteError(res, e, 'Failed to read the streams'); }
+});
+router.post('/:id/sessions', async (req: Request, res: Response) => {
+  try { res.status(201).json({ id: await startSession(req.userId!, 'cloud', await ownId(req), req.body) }); } catch (e) { sendRouteError(res, e, 'Failed to record the stream'); }
+});
+router.post('/:id/sessions/:sid/end', async (req: Request, res: Response) => {
+  try { res.json({ ok: await endSession(req.userId!, await ownId(req), req.params.sid, req.body?.stats) }); } catch (e) { sendRouteError(res, e, 'Failed to record the stream'); }
 });
 
 // Disk: GET how full it is (?refresh=true asks the machine's console again);

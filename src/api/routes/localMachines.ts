@@ -30,8 +30,9 @@ import { Router, Request, Response } from 'express';
 import { env } from '../../config/env';
 import {
   listLocalMachines, createLocalMachine, updateLocalMachine, deleteLocalMachine, rotateAgentToken,
-  launcherInfo, sendLocalCommand, getLocalCommand, recentLocalCommands, listReports, getReport, getLive, localTelemetry, awayCheck,
+  launcherInfo, sendLocalCommand, getLocalCommand, recentLocalCommands, listReports, getReport, getLive, localTelemetry, awayCheck, owned,
 } from '../../services/LocalMachineService';
+import { startSession, endSession, listSessions } from '../../services/StreamSessions';
 import { sendRouteError } from './machines';
 
 const router = Router();
@@ -52,6 +53,9 @@ function installCommand(api: string, token: string): string {
 function installCommandUnix(api: string, token: string): string {
   return `curl -fsSL '${api}/local-agent/install.sh' | sudo bash -s -- --token '${token}' --api '${api}'`;
 }
+
+/** The PC's id, checked to be the caller's (404 otherwise). */
+const ownId = async (req: Request) => { await owned(req.userId!, req.params.id); return req.params.id; };
 
 const noStore = (res: Response) => res.set('Cache-Control', 'no-store');
 
@@ -124,6 +128,18 @@ router.post('/:id/away-check', async (req: Request, res: Response) => {
 
 router.get('/:id/telemetry', async (req: Request, res: Response) => {
   try { noStore(res); res.json(await localTelemetry(req.userId!, req.params.id, Number(req.query.minutes) || 60)); } catch (e) { sendRouteError(res, e, 'Failed to read the PC\'s telemetry'); }
+});
+
+// The log of streams: GET lists them (newest first) with the frame rate at each step and what limited it;
+// POST opens one from the device you play on, POST …/end closes it with Moonlight's own stats.
+router.get('/:id/sessions', async (req: Request, res: Response) => {
+  try { noStore(res); res.json(await listSessions(req.userId!, 'local', await ownId(req), Number(req.query.limit) || 20)); } catch (e) { sendRouteError(res, e, 'Failed to read the streams'); }
+});
+router.post('/:id/sessions', async (req: Request, res: Response) => {
+  try { res.status(201).json({ id: await startSession(req.userId!, 'local', await ownId(req), req.body) }); } catch (e) { sendRouteError(res, e, 'Failed to record the stream'); }
+});
+router.post('/:id/sessions/:sid/end', async (req: Request, res: Response) => {
+  try { res.json({ ok: await endSession(req.userId!, await ownId(req), req.params.sid, req.body?.stats) }); } catch (e) { sendRouteError(res, e, 'Failed to record the stream'); }
 });
 
 router.get('/:id/live', async (req: Request, res: Response) => {

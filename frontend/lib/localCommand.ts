@@ -278,7 +278,24 @@ export function buildLaunchScript(l: LocalLaunch): string {
     );
   }
   if (l.os === 'macos' && l.target) lines.push(...terminalMoveLines(l.target, l.screenName));
+  if (l.mode) {
+    lines.push(
+      '',
+      '# Log this stream with GGGH: its settings now, and what Moonlight measured afterwards.',
+      `session() { curl -fsS -m 10 -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d "$1" "$API/local-agent/session" 2>/dev/null; }`,
+      `SID=$(session "{\\"action\\":\\"start\\",\\"width\\":${l.width},\\"height\\":${l.height},\\"fps\\":${l.fps},\\"kbps\\":${l.away ? '$BITRATE' : l.bitrateKbps},\\"codec\\":\\"${l.codec}\\"}" | sed -n 's/.*"id":"\\([^"]*\\)".*/\\1/p')`,
+      'touch /tmp/gggh-stream-start',
+    );
+  }
   lines.push('', `${exe} ${streamArgs(l, l.away ? '"$BITRATE"' : undefined, l.away ? '"$HOST"' : undefined).join(' ')}`);
+  if (l.mode) {
+    lines.push(
+      '',
+      `LOG=$(find /tmp/ -maxdepth 1 -name 'Moonlight-*.log' -newer /tmp/gggh-stream-start 2>/dev/null | sort | tail -1)`,
+      `STATS=$([ -n "$LOG" ] && grep -E 'Video stream is|Video bitrate|target [0-9]+ Hz|frame rate[^:]*: [0-9.]+ FPS|Host processing latency|Frames dropped (by|due)|Average (network|decoding|frame queue|rendering)' "$LOG" | tail -30 | tr -d '"\\\\\\t' | tr '\\n' ';')`,
+      `[ -n "$SID" ] && session "{\\"action\\":\\"end\\",\\"id\\":\\"$SID\\",\\"stats\\":\\"$STATS\\"}" >/dev/null`,
+    );
+  }
   if (l.os === 'macos' && l.target) lines.push('tback');
   return lines.join('\n') + '\n';
 }

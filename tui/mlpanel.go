@@ -159,7 +159,9 @@ var presetOrder = []string{"budget", "good", "high", "ultra"}
 func cycle(i, d, n int) int { return (i + d + n) % n }
 
 func newMLPanel(m *model, s *Machine, host string) *mlPanel {
-	return newMLPanelFor(m, s.Name(), host, s.Quality, s.DisplayDriver == "grid", nil)
+	p := newMLPanelFor(m, s.Name(), host, s.Quality, s.DisplayDriver == "grid", nil)
+	p.id = s.ID
+	return p
 }
 
 // newMLPanelFor builds the launcher for a cloud machine (lp == nil) or one of your own PCs.

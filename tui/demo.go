@@ -208,6 +208,31 @@ func demoPurposes() []Purpose {
 
 func fptr(v float64) *float64 { return &v }
 
+func demoFrames(game, sent, got, shown float64, live bool) Frames {
+	f := Frames{TargetFPS: fptr(60), Delay: &StreamDelay{Ms: 24, Text: "24 ms (13 ms network + 11 ms machine and device)"}, Path: []FrameStep{
+		{"game", "Game renders", fptr(game), "ScudRaceBench · 1% low 98"}, {"sent", "Machine sends", fptr(sent), "stream set to 60 · 4.2 ms to encode"},
+		{"received", "Reaches you", fptr(got), "0.1% lost on the way"}, {"shown", "Shown on screen", fptr(shown), "3.1 ms to decode"}},
+		Verdict: Verdict{Limit: "setting", OK: true, Title: "Nothing is holding it back: 60 fps is what the stream is set to", Why: "The game draws 160 fps, but a 60 fps stream shows 60 of them."}}
+	if live {
+		f.Path[2].FPS, f.Path[3].FPS = nil, nil
+		f.Path[2].Note, f.Path[3].Note = "known when the stream ends", "known when the stream ends"
+	}
+	return f
+}
+
+func (d *DemoBackend) Sessions(local bool, id string) ([]StreamSession, error) {
+	bad := demoFrames(120, 60, 38, 37, false)
+	bad.Path[2].Note = "37% lost on the way"
+	bad.Verdict = Verdict{Limit: "network", Title: "The network: 37% of frames never arrived", Why: "The machine sent about 60 fps and 38 reached you. Changing graphics settings won't help.", Fixes: []string{"Use a network cable, or sit close to a 5 GHz Wi-Fi point"}}
+	bad.Delay = &StreamDelay{Ms: 159, Bad: true, Text: "159 ms (146 ms network + 13 ms machine and device). Controls feel late however high the frame rate is."}
+	sum := &StreamSummary{GPU: fptr(45), GPUPeak: fptr(70), GPUTemp: fptr(57), VRAMPct: fptr(20), TopCore: fptr(86), RAMPct: fptr(5), Mbps: fptr(34), PingMs: fptr(13), LossPct: fptr(0)}
+	at := func(h int) string { return time.Now().Add(-time.Duration(h) * time.Hour).UTC().Format(time.RFC3339) }
+	return []StreamSession{{Frames: bad, ID: "s2", StartedAt: at(2), Seconds: 380, Summary: sum}, {Frames: demoFrames(160, 60, 60, 60, false), ID: "s1", StartedAt: at(26), Seconds: 2400, Summary: sum}}, nil
+}
+
+func (d *DemoBackend) StartSession(bool, string, map[string]any) (string, error) { return "demo", nil }
+func (d *DemoBackend) EndSession(bool, string, string, string) error             { return nil }
+
 func (d *DemoBackend) Telemetry(local bool, id string, minutes int) (*Telemetry, error) {
 	d.mu.Lock()
 	m := d.find(id)
@@ -267,6 +292,8 @@ func (d *DemoBackend) Telemetry(local bool, id string, minutes int) (*Telemetry,
 		t.Alerts = []Alert{{Level: "info", Key: "demo", Text: "This is a demo PC: the numbers are made up."}}
 		return t, nil
 	}
+	live := demoFrames(160, 60, 0, 0, true)
+	t.Frames = &live
 	t.EgressPerGb = fptr(0.12)
 	t.Usage = &Usage{RunningMin: 68, StreamingMin: 12, IdleMin: 3, EverStreamed: true, AutoStopMin: fptr(15), CostPerHour: fptr(m.CostPerHour)}
 	t.DiskFullDay = fptr(9.5)

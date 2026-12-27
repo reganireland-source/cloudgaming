@@ -462,6 +462,8 @@ func (m *model) launchStream() tea.Cmd {
 			ae.focus()
 		}
 		c := exec.Command(base[0], append(append([]string{}, base[1:]...), args...)...)
+		printed := &headTail{}
+		c.Stdout, c.Stderr = printed, printed
 		if err := c.Start(); err != nil {
 			m.setNotice("Could not start Moonlight: "+err.Error(), true)
 			return nil
@@ -469,9 +471,15 @@ func (m *model) launchStream() tea.Cmd {
 		if ae != nil {
 			ae.watch()
 		}
-		go func() { _ = c.Wait() }()
 		m.setNotice(strings.TrimSpace("Moonlight is starting: "+p.app()+" from "+p.host+" ("+st.summary()+"). "+aeNote), false)
-		return nil
+		be, id, name := m.be, p.id, p.machine
+		return func() tea.Msg {
+			var notes []string
+			if n := recordStream(be, false, id, args, c, printed); n != "" {
+				notes = append(notes, n)
+			}
+			return streamEndedMsg{id, name, notes}
+		}
 	}
 	m.setNotice("Getting "+p.machine+" ready…", false)
 	be, id, name, host, mac := m.be, p.id, p.machine, p.host, p.mac
@@ -556,9 +564,11 @@ func (m *model) onLocalPrepared(r localPreparedMsg) tea.Cmd {
 		r.notes = append(r.notes, aeNote)
 	}
 	c := exec.Command(base[0], append(append([]string{}, base[1:]...), r.args...)...)
+	printed := &headTail{}
+	c.Stdout, c.Stderr = printed, printed
 	if err := c.Start(); err != nil {
 		m.setNotice("Could not start Moonlight: "+err.Error(), true)
-		return m.restoreAfter(r, nil)
+		return m.restoreAfter(r, nil, nil)
 	}
 	if ae != nil {
 		ae.watch()
@@ -568,17 +578,19 @@ func (m *model) onLocalPrepared(r localPreparedMsg) tea.Cmd {
 	}
 	m.streams[r.id] = &streamState{name: r.name, headless: r.headless}
 	m.setNotice("Moonlight is starting: "+strings.Join(append(r.notes, "streaming from "+r.name), " · "), false)
-	return m.restoreAfter(r, c)
+	return m.restoreAfter(r, c, printed)
 }
 
 // restoreAfter waits for Moonlight to exit (when c != nil), then puts the PC's screens and this computer's sound back.
-func (m *model) restoreAfter(r localPreparedMsg, c *exec.Cmd) tea.Cmd {
+func (m *model) restoreAfter(r localPreparedMsg, c *exec.Cmd, printed *headTail) tea.Cmd {
 	be := m.be
 	return func() tea.Msg {
-		if c != nil {
-			_ = c.Wait()
-		}
 		var notes []string
+		if c != nil {
+			if n := recordStream(be, true, r.id, r.args, c, printed); n != "" {
+				notes = append(notes, n)
+			}
+		}
 		if r.headless {
 			if _, msg, err := be.LocalCommand(r.id, "display-restore", nil, 20); err != nil {
 				notes = append(notes, "couldn't put the PC's screens back (press X on it to try again)")
@@ -596,6 +608,7 @@ func (m *model) restoreAfter(r localPreparedMsg, c *exec.Cmd) tea.Cmd {
 
 func (m *model) onStreamEnded(r streamEndedMsg) tea.Cmd {
 	delete(m.streams, r.id)
+	m.last["sess:"+r.id] = time.Time{}
 	m.setNotice("Stream from "+r.name+" ended."+map[bool]string{true: " " + strings.Join(r.notes, ", ") + ".", false: ""}[len(r.notes) > 0], false)
 	m.last["local"] = time.Time{}
 	return nil

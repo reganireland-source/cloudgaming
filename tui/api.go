@@ -300,6 +300,7 @@ type Telemetry struct {
 	Latest      *Sample  `json:"latest"`
 	Alerts      []Alert  `json:"alerts"`
 	Note        string   `json:"note"`
+	Frames      *Frames  `json:"frames"` // the stream running now: fps at each step (nil when nobody streams)
 	Usage       *Usage   `json:"usage"`
 	EgressPerGb *float64 `json:"egressPerGb"`
 	DiskFullDay *float64 `json:"diskFullDays"`
@@ -396,6 +397,10 @@ type Backend interface {
 	Options() (*Options, error)
 	Telemetry(local bool, id string, minutes int) (*Telemetry, error)
 	Connection(id string) (*Connection, error)
+	// the log of streams (see sessions.go)
+	Sessions(local bool, id string) ([]StreamSession, error)
+	StartSession(local bool, id string, launch map[string]any) (string, error)
+	EndSession(local bool, id, sessionID, stats string) error
 	// Act runs a machine action (start, stop, shelve, restore, sync, update-script,
 	// resume-setup, pair, nickname, pricing, quality) and returns the answer's fields.
 	Act(id, action string, body map[string]any) (map[string]any, error)

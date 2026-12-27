@@ -32,6 +32,7 @@ import { SUNSHINE_SETTINGS, evaluateReport, reportText, stats } from './LocalDia
 import { AGENT_SHA256, BOOT_SHA256 } from '../providers/shared/localAgent';
 import { AGENT_SH_SHA256 } from '../providers/shared/localAgentUnix';
 import { alertsFor } from './TelemetryService';
+import { liveFrames, startSession, endSession } from './StreamSessions';
 
 const hash = (t: string) => crypto.createHash('sha256').update(t).digest('hex');
 const newToken = (prefix: string) => `${prefix}_${crypto.randomBytes(24).toString('base64url')}`;
@@ -72,7 +73,7 @@ const view = (r: any): LocalMachineView => ({
   wanHost: r.wan_host || null, awayOk: !!r.away_ok, awayCheckedAt: r.away_checked_at ? new Date(r.away_checked_at).toISOString() : null, sshEnabled: !!r.ssh_enabled, status: r.status || null, createdAt: new Date(r.created_at).toISOString(),
 });
 
-async function owned(userId: string, id: string) {
+export async function owned(userId: string, id: string) {
   const row = (await query('SELECT * FROM local_machines WHERE id = $1 AND user_id = $2', [id, userId])).rows[0];
   if (!row) throw new MachineRequestError(404, 'That local machine wasn\'t found.');
   return row;
@@ -297,7 +298,7 @@ export function sampleFromStatus(st: any): Record<string, unknown> {
   const up = numOr(st?.uptimeHours); if (up !== undefined) out.up = Math.round(up * 3600);
   if (gpu) {
     const g: Record<string, unknown> = {};
-    const pairs: Array<[string, unknown]> = [['u', gpu.util], ['tp', gpu.tempC], ['vu', gpu.vramUsedMb], ['vt', gpu.vramTotalMb], ['pw', gpu.powerW], ['pl', gpu.powerLimitW], ['es', gpu.encoders]];
+    const pairs: Array<[string, unknown]> = [['u', gpu.util], ['tp', gpu.tempC], ['vu', gpu.vramUsedMb], ['vt', gpu.vramTotalMb], ['pw', gpu.powerW], ['pl', gpu.powerLimitW], ['es', gpu.encoders], ['ef', gpu.encFps], ['el', gpu.encUs]];
     for (const [k, v] of pairs) { const n = numOr(v); if (n !== undefined) g[k] = n; }
     const pc = st?.pcie && typeof st.pcie === 'object' ? st.pcie : null;
     if (pc) for (const [k, v] of [['lg', pc.lg], ['lx', pc.lx], ['lw', pc.lw], ['lm', pc.lm]] as Array<[string, unknown]>) { const n = numOr(v); if (n !== undefined) g[k] = n; }
@@ -321,7 +322,7 @@ export function sampleFromStatus(st: any): Record<string, unknown> {
   if (st?.stream && typeof st.stream === 'object') {
     const ss: Record<string, unknown> = {};
     const b = numOr(st.stream.b); if (b !== undefined) ss.b = b;
-    const f = numOr(st.stream.f); if (f !== undefined) ss.f = f;
+    // stream.f is left out: agents misread it from Sunshine's log ("~30fps (33 ms)"). The real setting comes with the session.
     for (const k of ['e', 'd', 'r']) if (typeof st.stream[k] === 'string') ss[k] = String(st.stream[k]).slice(0, 40);
     if (Object.keys(ss).length && numOr(gpu?.encoders)) out.ss = ss;
   }
@@ -386,6 +387,14 @@ export async function agentResult(token: string, commandId: string, ok: boolean,
 // ---------------------------------------------------------------------------
 // The generated Moonlight command's side (public routes, launcher token)
 // ---------------------------------------------------------------------------
+
+/** The generated command says when a stream starts, and afterwards what Moonlight measured. Null = unknown token. */
+export async function launcherSession(token: string, body: any): Promise<{ id?: string; ok: boolean } | null> {
+  const m = await byToken(token, 'launcher_token_hash');
+  if (!m) return null;
+  if (body?.action === 'end') return { ok: await endSession(m.user_id, m.id, String(body.id || ''), body.stats) };
+  return { ok: true, id: await startSession(m.user_id, 'local', m.id, body) };
+}
 
 /** Ask the PC to match the screen (or put it back) and wait for the answer. */
 export async function launcherScreen(token: string, action: 'set' | 'headless' | 'restore', args: { width?: unknown; height?: unknown; fps?: unknown }, waitMs = 25_000) {
@@ -514,7 +523,9 @@ export async function localTelemetry(userId: string, id: string, minutes = 60) {
     for (const a of alertsFor(latest as any)) if (['neterr', 'loss', 'latency', 'jitter', 'disklat', 'pcie', 'core'].includes(a.key) && !known.has(a.key)) alerts.push(a);
   }
   const note = online ? undefined : (row.last_seen_at ? 'The PC is off, asleep or cannot reach GGGH. The charts show its last readings.' : 'This PC has not connected to GGGH yet.');
-  return { samples, latest, alerts, readAt: row.last_seen_at ? new Date(row.last_seen_at).toISOString() : null, note };
+  if (latest?.ss) latest.ss = { ...latest.ss, f: null }; // older samples still carry the misread value
+  const frames = online ? await liveFrames('local', id, samples) : null;
+  return { samples, latest, alerts, frames, readAt: row.last_seen_at ? new Date(row.last_seen_at).toISOString() : null, note };
 }
 
 // ---------------------------------------------------------------------------

@@ -38,7 +38,7 @@ import crypto from 'crypto';
 export const AGENT_PS1 = String.raw`# GGGH agent for a local Windows PC. Connects out to GGGH; opens nothing.
 param([string]$Mode = 'service', [string]$Sid = '', [int]$Port = 22, [string]$TargetHost = '127.0.0.1')
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '20'
+$AgentVersion = '21'
 $Dir = Join-Path $env:ProgramData 'GGGH'
 $DispDir = Join-Path $Dir 'display'
 $Log = Join-Path $Dir 'agent.log'
@@ -482,10 +482,10 @@ function Get-Status {
     $s.cpuPercent = [int](Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average
   } catch { }
   try {
-    $q = & nvidia-smi --query-gpu=name,utilization.gpu,temperature.gpu,encoder.stats.sessionCount,memory.used,memory.total,driver_version,power.draw,power.limit --format=csv,noheader,nounits 2>$null
+    $q = & nvidia-smi --query-gpu=name,utilization.gpu,temperature.gpu,encoder.stats.sessionCount,memory.used,memory.total,driver_version,power.draw,power.limit,encoder.stats.averageFps,encoder.stats.averageLatency --format=csv,noheader,nounits 2>$null
     if ($q) {
       $p = @(($q | Select-Object -First 1) -split ',\s*')
-      $s.gpu = @{ name = $p[0]; util = [int]$p[1]; tempC = [int]$p[2]; encoders = [int]$p[3]; vramUsedMb = [int]$p[4]; vramTotalMb = [int]$p[5]; driver = $p[6]; powerW = (N $p[7]); powerLimitW = (N $p[8]) }
+      $s.gpu = @{ name = $p[0]; util = [int]$p[1]; tempC = [int]$p[2]; encoders = [int]$p[3]; vramUsedMb = [int]$p[4]; vramTotalMb = [int]$p[5]; driver = $p[6]; powerW = (N $p[7]); powerLimitW = (N $p[8]); encFps = (N $p[9]); encUs = (N $p[10]) }
       $s.streaming = ([int]$p[3] -gt 0)
     }
   } catch { }

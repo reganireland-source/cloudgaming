@@ -153,6 +153,8 @@ type model struct {
 	conn        map[string]*Connection
 	mops        map[string][]OpSummary
 	showPass    bool
+	showSess    bool // the stream log instead of the monitor
+	sess        map[string]sessionsMsg
 	vp          viewport.Model
 
 	ops   []OpSummary
@@ -447,6 +449,13 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.conn[msg.id] = msg.c
 		}
 		return m, nil
+	case sessionsMsg:
+		m.inflight["sess:"+msg.id] = false
+		if m.sess == nil {
+			m.sess = map[string]sessionsMsg{}
+		}
+		m.sess[msg.id] = msg
+		return m, nil
 	case readyMsg:
 		return m, m.onReady(msg)
 	case opsMsg:
@@ -691,6 +700,22 @@ func (m *model) pollDue() tea.Cmd {
 			}
 		}
 	case scrMachines:
+		if m.showSess {
+			id, local := "", false
+			if p := m.selectedLocal(); p != nil {
+				id, local = p.ID, true
+			} else if s := m.selected(); s != nil {
+				id = s.ID
+			}
+			if id != "" && m.due("sess:"+id, 20*time.Second) {
+				m.inflight["sess:"+id] = true
+				be := m.be
+				cmds = append(cmds, func() tea.Msg {
+					l, err := be.Sessions(local, id)
+					return sessionsMsg{id, l, err}
+				})
+			}
+		}
 		if p := m.selectedLocal(); p != nil && p.Online {
 			teleFor(p.ID, true, 5*time.Second)
 		}
@@ -917,6 +942,12 @@ func (m *model) promptKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m *model) machinesKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if k.String() == "S" {
+		m.showSess = !m.showSess
+		m.last = dropKeys(m.last, "sess:")
+		m.vp.GotoTop()
+		return m, m.pollDue()
+	}
 	s := m.selected()
 	if lp := m.selectedLocal(); lp != nil { // your own PCs: choose, scroll, change the window, Moonlight; no cloud actions apply
 		switch k.String() {

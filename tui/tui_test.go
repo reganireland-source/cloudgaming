@@ -120,7 +120,7 @@ func TestLoginThenMachines(t *testing.T) {
 	h.poll()
 	v := h.view()
 	show(t, "machines (monitor)", v)
-	for _, want := range []string{"SCUDRACE-ADELAIDE-DEV", "running", "AWS-VIRGINIA-T4", "stopped", "shelved", "GPU LOAD", "CONNECTION TO YOU", "CPU-bound", "Streaming now", "2560×1440", "MACHINES (4)"} {
+	for _, want := range []string{"SCUDRACE-ADELAIDE-DEV", "running", "AWS-VIRGINIA-T4", "stopped", "shelved", "GPU LOAD", "CPU-bound", "STEP BY STEP", "Machine's screen", "2560×1440", "MACHINES (4)"} {
 		if !strings.Contains(strings.ToLower(v), strings.ToLower(want)) {
 			t.Errorf("machines view lacks %q", want)
 		}
