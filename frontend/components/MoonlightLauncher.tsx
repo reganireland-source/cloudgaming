@@ -115,14 +115,15 @@ function download(filename: string, content: string) {
 }
 
 export default function MoonlightLauncher({
-  machineId, host, quality, ready, bigScreen = false,
+  machineId, host, quality, ready, progress, bigScreen = false,
 }: {
   /** EXPERIMENTAL GRID-driver machine: screens up to 4096x2160 instead of 2560x1600. */
   bigScreen?: boolean;
   machineId: string;
   host: string;
   quality: string;        // the machine's streaming preset
-  ready: boolean;         // on-machine setup finished?
+  ready: boolean;         // on-machine setup finished and Sunshine up?
+  progress?: string;      // where the setup is, shown while it isn't ready
 }) {
   const [os, setOs] = useState<OS>('windows');
   const [app, setApp] = useState('Desktop');
@@ -231,7 +232,7 @@ export default function MoonlightLauncher({
   return (
     <div className="space-y-5 text-sm">
       {!ready && (
-        <p className="text-xs text-neon-amber">⚠ The machine is still setting up — pairing and streaming work once Setup progress says “Ready to stream”.</p>
+        <p className="text-xs text-neon-amber">⚠ Not ready yet{progress ? ` (${progress})` : ''}. Pairing and the launch command unlock here by themselves once Setup progress says it’s ready.</p>
       )}
       {mobile && (
         <p className="text-xs text-slate-400">On a phone or tablet: open the Moonlight app, tap + and add <span className="font-mono">{host}</span>. The commands below are for Windows, macOS and Linux.</p>
@@ -318,10 +319,12 @@ export default function MoonlightLauncher({
             {Math.abs(screen.w / screen.h - 1.543) < 0.008 && <> Using the whole screen puts the top strip behind the notch; pick “below the notch” if the menu bar of games gets hidden.</>}
           </p>
         )}
-        <CopyBox text={macMoveCommand || streamCommand} />
-        {macMoveCommand && <p className="text-[0.7rem] text-slate-500 leading-relaxed">Moonlight opens on the display where Terminal is, so this saves a small script under ~/gggh that moves the Terminal window onto the display you picked, streams, then moves it back (Terminal or iTerm2 only).</p>}
+        {ready
+          ? <CopyBox text={macMoveCommand || streamCommand} />
+          : <p className="rounded border border-white/10 bg-white/[0.02] px-3 py-2 text-xs text-slate-500">The launch command appears here when the machine is ready. Before that, Moonlight can only say “Failed to connect”.</p>}
+        {ready && macMoveCommand && <p className="text-[0.7rem] text-slate-500 leading-relaxed">Moonlight opens on the display where Terminal is, so this saves a small script under ~/gggh that moves the Terminal window onto the display you picked, streams, then moves it back (Terminal or iTerm2 only).</p>}
         <div className="flex flex-wrap gap-2">
-          {os !== 'macos' && <button type="button" onClick={launcherFile} className="btn-neon-magenta text-xs">
+          {ready && os !== 'macos' && <button type="button" onClick={launcherFile} className="btn-neon-magenta text-xs">
             ⬇ Download launcher ({os === 'windows' ? '.bat' : '.sh'})
           </button>}
         </div>

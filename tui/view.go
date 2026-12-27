@@ -557,6 +557,13 @@ func (m *model) detailView(s *Machine, w, h int) string {
 		l3 += " · shelved " + ago(s.ShelvedAt)
 	}
 	head = append(head, sDim.Render(truncate(l3, w)))
+	if c := m.conn[s.ID]; s.Status == "running" && c != nil && !c.Setup.Ready { // "running" is not "ready to stream"
+		line := "Not ready to stream yet: " + setupLine(c)
+		if c.Setup.Starting {
+			line = "Not ready to stream yet: booting"
+		}
+		head = append(head, sWarn.Render(truncate("▲ "+line, w)))
+	}
 	if m.h >= 34 {
 		head = append(head, m.hardwareView(s, w))
 	}

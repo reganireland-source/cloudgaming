@@ -194,15 +194,96 @@ func (m *model) streamHost(s *Machine) string {
 	return s.IP
 }
 
+// ---- not too soon ----------------------------------------------------------------------------------------
+// A cloud machine is "running" long before it can stream: a new one installs its driver and Sunshine for 10-25
+// minutes, and a restarted one needs a few minutes to boot. Until Sunshine answers, Moonlight only says "Failed to
+// connect", so pairing and streaming ask first, every time (the status on screen can be old).
+
+type readyMsg struct {
+	id   string
+	what string // "Pair" or "Stream"
+	c    *Connection
+	err  error
+	up   bool // Sunshine's port answers from this computer
+	then func(*model, *Machine) tea.Cmd
+}
+
+// whenReady checks the machine now, then runs then, or says what it is still waiting for.
+func (m *model) whenReady(s *Machine, what string, then func(*model, *Machine) tea.Cmd) tea.Cmd {
+	be, id, host, demo := m.be, s.ID, s.IP, m.demo
+	m.setNotice("Checking that "+s.Name()+" is ready…", false)
+	return func() tea.Msg {
+		r := readyMsg{id: id, what: what, then: then}
+		r.c, r.err = be.Connection(id)
+		if r.err == nil && r.c.IP != "" {
+			host = r.c.IP
+		}
+		r.up = demo || (host != "" && tcpUp(host))
+		return r
+	}
+}
+
+func (m *model) onReady(r readyMsg) tea.Cmd {
+	if r.err == nil {
+		m.conn[r.id] = r.c
+	}
+	s := m.selected()
+	if s == nil || s.ID != r.id { // moved on to another machine meanwhile
+		m.notice = ""
+		return nil
+	}
+	if why := notReady(r.c, r.err, r.up); why != "" {
+		m.setNotice(r.what+": not yet. "+why, true)
+		return nil
+	}
+	m.notice = ""
+	return r.then(m, s)
+}
+
+// notReady says why a machine can't be streamed from yet, or "" when it can.
+func notReady(c *Connection, err error, up bool) string {
+	if err != nil || c == nil {
+		if up {
+			return "" // GGGH can't say, but Sunshine answers
+		}
+		return "Sunshine isn't answering on this machine."
+	}
+	st := c.Setup
+	if !st.Ready && !st.Failed && !st.Stale && len(st.Stages) > 0 {
+		return "Still setting up: " + setupLine(c) + ". You'll see a message here when it's ready."
+	}
+	switch {
+	case up:
+		return ""
+	case st.Failed:
+		return "The setup stopped: " + setupLine(c) + ". Press R to resume it."
+	case st.Ready:
+		return "It's set up, but Sunshine isn't answering from here. Just started? Give it a minute."
+	case st.Starting:
+		return "It's still booting: Sunshine isn't answering yet. Try again in a few minutes."
+	case len(st.Stages) == 0:
+		return "It has only just started and hasn't reported any setup progress."
+	}
+	return "Setup was last seen at " + setupLine(c) + ", and Sunshine isn't answering."
+}
+
+// setupLine is where the setup is now: "65% · Downloading the streaming container".
+func setupLine(c *Connection) string {
+	cur := c.Setup.Current
+	if cur == nil {
+		if len(c.Setup.Stages) == 0 {
+			return "starting"
+		}
+		cur = &c.Setup.Stages[len(c.Setup.Stages)-1]
+	}
+	return fmt.Sprintf("%.0f%% · %s", cur.Percent, cur.Message)
+}
+
 // startStreamPicker: "m" opens the launcher (app, quality, your screen, full screen).
 func (m *model) startStreamPicker(s *Machine) tea.Cmd {
 	host := m.streamHost(s)
 	if host == "" {
 		m.setNotice("This machine has no address yet.", true)
-		return nil
-	}
-	if c := m.conn[s.ID]; c != nil && !c.Setup.Ready && c.Status != "" && len(c.Setup.Stages) > 0 {
-		m.setNotice("Setup isn't finished: streaming works once the Connect tab says Ready to stream.", true)
 		return nil
 	}
 	if moonlightBase() == nil && !m.demo {

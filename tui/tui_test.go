@@ -850,3 +850,77 @@ func TestAgentVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestNotReady(t *testing.T) {
+	conn := func(ready, stale, failed, starting bool, stages ...Stage) *Connection {
+		c := &Connection{Status: "running"}
+		c.Setup.Ready, c.Setup.Stale, c.Setup.Failed, c.Setup.Starting, c.Setup.Stages = ready, stale, failed, starting, stages
+		return c
+	}
+	dl := Stage{Percent: 65, Key: "download", Message: "Downloading the streaming container"}
+	done := Stage{Percent: 100, Key: "ready", Message: "Ready to stream"}
+	for _, c := range []struct {
+		name string
+		c    *Connection
+		err  error
+		up   bool
+		want string // "" = may go ahead
+	}{
+		{"new machine, mid-setup", conn(false, false, false, false, dl), nil, false, "65% · Downloading"},
+		{"port open but setup still running", conn(false, false, false, false, dl), nil, true, "Still setting up"},
+		{"no stage reported yet", conn(false, false, false, false), nil, false, "only just started"},
+		{"ready and answering", conn(true, false, false, false, done), nil, true, ""},
+		{"ready but not answering", conn(true, false, false, false, done), nil, false, "isn't answering"},
+		{"restarted, still booting", conn(false, true, false, true, done), nil, false, "still booting"},
+		{"console unreadable, Sunshine up", conn(false, true, false, false, dl), nil, true, ""},
+		{"setup failed", conn(false, false, true, false, dl), nil, false, "Press R"},
+		{"GGGH unreachable, Sunshine up", nil, fmt.Errorf("x"), true, ""},
+		{"GGGH unreachable, Sunshine down", nil, fmt.Errorf("x"), false, "isn't answering"},
+	} {
+		got := notReady(c.c, c.err, c.up)
+		if (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// settingUp is the demo with every machine still installing.
+type settingUp struct{ Backend }
+
+func (b settingUp) Connection(id string) (*Connection, error) {
+	c, err := b.Backend.Connection(id)
+	if c != nil {
+		c.Setup.Ready, c.Setup.Current = false, nil
+		c.Setup.Stages = []Stage{{Percent: 65, Key: "download", Message: "Downloading the streaming container"}}
+	}
+	return c, err
+}
+
+func TestTooSoonOnANewMachine(t *testing.T) {
+	h := newHarness(t, 140, 44)
+	h.m.authed = true
+	h.exec(h.m.afterLogin())
+	h.poll()
+	demo := h.m.be
+	h.m.be = settingUp{demo}
+	for _, k := range []string{"m", "p", "M"} {
+		h.m.notice = ""
+		h.key(k)
+		if h.m.ml != nil || h.m.prompt != nil || !h.m.noticeBad || !strings.Contains(h.m.notice, "65% · Downloading") {
+			t.Errorf("%s went ahead too soon: notice %q", k, h.m.notice)
+		}
+	}
+	h.poll()
+	if v := h.view(); !strings.Contains(v, "Not ready to stream yet: 65%") {
+		t.Error("the machine view should say it isn't ready")
+	}
+	h.m.be = demo // the setup finishes
+	h.poll()
+	if !strings.Contains(h.m.notice, "is ready to stream") {
+		t.Errorf("no ready notice: %q", h.m.notice)
+	}
+	h.key("m")
+	if h.m.ml == nil {
+		t.Error("m should open the launcher once it's ready")
+	}
+}

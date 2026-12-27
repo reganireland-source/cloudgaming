@@ -39,6 +39,8 @@ export interface ConnectionInfo {
     error?: string;
     /** Not read live just now: the last stages seen, at lastSeenAt. */
     stale?: boolean;
+    /** Setup finished earlier, but the machine is only just booting: Sunshine isn't answering yet (ready is false). */
+    starting?: boolean;
     lastSeenAt?: string | null;
     /** Setup unfinished and the machine stopped or went quiet: offer "Resume setup". */
     interrupted?: boolean;
@@ -186,7 +188,7 @@ export default function MachineConnectionPanel({
           <div className="flex items-center justify-between mb-1.5">
             <span className="label">On-machine setup{s.stale && !s.ready && !s.failed && <span className="ml-2 normal-case tracking-normal text-slate-500">· last seen {ago(s.lastSeenAt)}</span>}</span>
             <span className={`text-xs tabular-nums ${info.setup.failed ? 'text-neon-pink' : info.setup.ready ? 'text-neon-lime' : 'text-neon-amber'}`}>
-              {info.setup.failed ? 'failed' : info.setup.ready ? 'ready ✓' : `${pct}%`}
+              {info.setup.failed ? 'failed' : info.setup.ready ? 'ready ✓' : s.starting ? 'starting up…' : `${pct}%`}
             </span>
           </div>
           <div className="h-1.5 rounded bg-white/5 overflow-hidden">
@@ -196,7 +198,9 @@ export default function MachineConnectionPanel({
             />
           </div>
           <p className="text-xs text-slate-400 mt-1.5">
-            {info.setup.current
+            {s.starting
+              ? 'Set up already; the machine is booting and Sunshine isn’t answering yet (usually a few minutes).'
+              : info.setup.current
               ? info.setup.current.message
               : info.setup.error
               ? `Can't read progress yet: ${info.setup.error}`
@@ -301,7 +305,7 @@ export default function MachineConnectionPanel({
       {info.ipAddress && info.status === 'running' && (
         <div className="rounded-md border border-neon-magenta/25 bg-neon-magenta/[0.03] p-4">
           <p className="text-sm font-semibold text-slate-100 mb-3">▶ Play with Moonlight</p>
-          <MoonlightLauncher machineId={machineId} host={info.ipAddress} quality={quality} ready={info.setup.ready} bigScreen={bigScreen} />
+          <MoonlightLauncher machineId={machineId} host={info.ipAddress} quality={quality} ready={info.setup.ready} progress={s.starting ? 'starting up' : s.failed ? 'setup failed, see above' : s.current ? `${pct}% · ${s.current.message}` : 'waiting for the machine to report progress'} bigScreen={bigScreen} />
         </div>
       )}
 

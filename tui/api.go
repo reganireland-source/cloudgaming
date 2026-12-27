@@ -336,6 +336,7 @@ type Connection struct {
 		Ready       bool    `json:"ready"`
 		Failed      bool    `json:"failed"`
 		Stale       bool    `json:"stale"`
+		Starting    bool    `json:"starting"` // set up earlier, only just booting: Sunshine isn't answering yet
 		Interrupted bool    `json:"interrupted"`
 		Stuck       bool    `json:"stuck"`
 		StopReason  string  `json:"stopReason"`

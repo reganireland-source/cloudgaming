@@ -1160,7 +1160,11 @@ export class MachineService {
 
     // Browser access (machines set up since it was added): is each port answering?
     const ip = machine.ip_address as string | null;
-    const probeable = !!ip && machine.status === 'running' && current?.key === 'ready';
+    // "Ready" from the console just now is good. A saved "ready" may be from before a restart, while the
+    // machine is still booting: then it only counts once Sunshine answers.
+    const setupDone = current?.key === 'ready';
+    const starting = setupDone && !live && status === 'running' && !(ip && await portOpen(ip, SUNSHINE_ADMIN_PORT, 5_000));
+    const probeable = !!ip && machine.status === 'running' && setupDone && !starting;
     const [desktopUp, playUp] = probeable
       ? await Promise.all([portOpen(ip!, BROWSER_PORTS.kasmvnc), portOpen(ip!, BROWSER_PORTS.moonlightWeb)])
       : [false, false];
@@ -1183,7 +1187,9 @@ export class MachineService {
       setup: {
         stages,
         current: current || null,
-        ready: current?.key === 'ready',
+        ready: setupDone && !starting,
+        // Setup was finished earlier, but the machine is only just booting: Sunshine isn't answering yet.
+        starting,
         failed: current?.key === 'failed',
         error: progressError,
         // Not read live just now: these are the last stages we saw, at this time.
@@ -1224,8 +1230,16 @@ export class MachineService {
     } catch {
       throw new MachineRequestError(409, 'The Sunshine login for this machine is unavailable.', 'Pair manually through the Sunshine admin page instead.');
     }
-    const pin = String(crypto.randomInt(1000, 10000)); // 4 digits, 1000–9999
     const host = machine.ip_address as string;
+    // Too soon? Sunshine is the last thing the setup starts; before that Moonlight can only fail.
+    if (!(await portOpen(host, SUNSHINE_ADMIN_PORT, 5_000))) {
+      const saved: Array<{ percent: number; key: string; message: string }> = Array.isArray(machine.setup_progress) ? machine.setup_progress : [];
+      const last = saved[saved.length - 1];
+      throw last && last.key !== 'ready'
+        ? new MachineRequestError(409, `The machine is still setting up (${last.percent}%: ${last.message}).`, 'Pair once Setup progress says "Ready to stream".')
+        : new MachineRequestError(409, 'Sunshine isn\'t answering on this machine yet.', 'If it was just started, give it a few minutes and try again.');
+    }
+    const pin = String(crypto.randomInt(1000, 10000)); // 4 digits, 1000–9999
 
     const op = await Operation.start({ userId, provider: machine.provider, action: 'pair', machineId, title: `Pair Moonlight with ${host}` });
     op.runInBackground(async () => {
@@ -1311,11 +1325,13 @@ export { AlreadyRecorded };
  * Is ip:port accepting connections? (2.5 s; answers cached 60 s per address,
  * because the connection panel refreshes often.)
  */
+/** Sunshine's admin page: answering means Sunshine is up. */
+const SUNSHINE_ADMIN_PORT = 47990;
 const portCache = new Map<string, { at: number; open: boolean }>();
-function portOpen(ip: string, port: number): Promise<boolean> {
+function portOpen(ip: string, port: number, maxAgeMs = 60_000): Promise<boolean> {
   const key = `${ip}:${port}`;
   const hit = portCache.get(key);
-  if (hit && Date.now() - hit.at < 60_000) return Promise.resolve(hit.open);
+  if (hit && Date.now() - hit.at < maxAgeMs) return Promise.resolve(hit.open);
   return new Promise((resolve) => {
     const socket = net.connect({ host: ip, port, timeout: 2500 });
     const done = (open: boolean) => { socket.destroy(); portCache.set(key, { at: Date.now(), open }); resolve(open); };

@@ -437,9 +437,18 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case connMsg:
 		m.inflight["conn:"+msg.id] = false
 		if msg.err == nil {
+			if old := m.conn[msg.id]; old != nil && old.Status == "running" && !old.Setup.Ready && msg.c.Setup.Ready {
+				for _, s := range m.machines {
+					if s.ID == msg.id {
+						m.setNotice(s.Name()+" is ready to stream: p pairs Moonlight (once), m plays.", false)
+					}
+				}
+			}
 			m.conn[msg.id] = msg.c
 		}
 		return m, nil
+	case readyMsg:
+		return m, m.onReady(msg)
 	case opsMsg:
 		m.inflight["ops:"+msg.machineID] = false
 		if msg.err == nil {
@@ -689,7 +698,7 @@ func (m *model) pollDue() tea.Cmd {
 			if s.Status == "running" {
 				teleFor(s.ID, false, 5*time.Second) // also feeds the hardware cards
 			}
-			needConn := m.detail == tabConnect || s.Busy() || (s.Status == "running" && m.conn[s.ID] == nil)
+			needConn := m.detail == tabConnect || s.Busy() || (s.Status == "running" && (m.conn[s.ID] == nil || !m.conn[s.ID].Setup.Ready)) // keep following a setup until it's done
 			if (s.Status == "running" || s.Busy() || s.Status == "stopped") && needConn && m.due("conn:"+s.ID, 5*time.Second) {
 				m.inflight["conn:"+s.ID] = true
 				cmds = append(cmds, m.cmdConn(s.ID))
@@ -1048,17 +1057,17 @@ func (m *model) machinesKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "p":
 		if s != nil && s.Status == "running" {
-			return m, m.cmdAct(s.ID, "pair", "Pair", nil)
+			return m, m.whenReady(s, "Pair", func(m *model, s *Machine) tea.Cmd { return m.cmdAct(s.ID, "pair", "Pair", nil) })
 		}
 		m.setNotice("Pairing needs a running machine.", true)
 	case "m":
 		if s != nil && s.Status == "running" {
-			return m, m.startStreamPicker(s)
+			return m, m.whenReady(s, "Stream", (*model).startStreamPicker)
 		}
 		m.setNotice("Streaming needs a running machine.", true)
 	case "M":
 		if s != nil && s.Status == "running" {
-			m.copyStreamCommand(s)
+			return m, m.whenReady(s, "Stream", func(m *model, s *Machine) tea.Cmd { m.copyStreamCommand(s); return nil })
 		}
 	case "e":
 		if s != nil {

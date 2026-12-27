@@ -454,7 +454,7 @@ func (m *model) mlKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		s := m.selected()
 		m.ml = nil
 		if s != nil {
-			return m, m.cmdAct(s.ID, "pair", "Pair", nil)
+			return m, m.whenReady(s, "Pair", func(m *model, s *Machine) tea.Cmd { return m.cmdAct(s.ID, "pair", "Pair", nil) })
 		}
 	case "enter":
 		return m, m.launchStream()
