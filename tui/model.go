@@ -624,7 +624,11 @@ func (m *model) pollDue() tea.Cmd {
 		return nil
 	}
 	var cmds []tea.Cmd
-	if m.notice != "" && time.Since(m.noticeAt) > 8*time.Second {
+	keep := 8 * time.Second
+	if m.noticeBad {
+		keep = 45 * time.Second // errors (a stream that didn't start, and why) are long and easy to miss
+	}
+	if m.notice != "" && time.Since(m.noticeAt) > keep {
 		m.notice = ""
 	}
 	every := 5 * time.Second

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -382,6 +383,9 @@ func (m *model) localDetail(p *LocalMachine, w, h int) string {
 	e := perfEntry{local: p}
 	head := sBold.Render(p.Name) + "  " + e.pill()
 	info := []string{"Local PC"}
+	if v := agentVersion(p.Status); v != "" {
+		info = append(info, "agent v"+v) // early: the line is cut off at the right on narrow windows
+	}
 	if p.LanIP != "" {
 		info = append(info, "LAN "+p.LanIP)
 	}
@@ -928,4 +932,15 @@ func withMoreHint(vp viewport.Model) string {
 		lines[len(lines)-1] = sDim.Render("▼ more below: J / K or pgdn / pgup to scroll")
 	}
 	return strings.Join(lines, "\n")
+}
+
+// agentVersion: the GGGH agent's version a local PC reports ("20"), whether the status carries it as text or a number.
+func agentVersion(status map[string]any) string {
+	switch v := status["agentVersion"].(type) {
+	case string:
+		return v
+	case float64:
+		return strconv.Itoa(int(v))
+	}
+	return ""
 }

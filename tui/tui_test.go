@@ -834,3 +834,19 @@ func TestHDROffByDefaultOnCloudMachines(t *testing.T) {
 		t.Error("a cloud panel starts with HDR off")
 	}
 }
+
+func TestAgentVersion(t *testing.T) {
+	for _, c := range []struct {
+		in   map[string]any
+		want string
+	}{
+		{map[string]any{"agentVersion": "20"}, "20"},
+		{map[string]any{"agentVersion": float64(20)}, "20"},
+		{map[string]any{}, ""},
+		{nil, ""},
+	} {
+		if got := agentVersion(c.in); got != c.want {
+			t.Errorf("agentVersion(%v) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
