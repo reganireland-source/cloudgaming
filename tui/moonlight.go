@@ -445,7 +445,12 @@ func (m *model) launchStream() tea.Cmd {
 			r.notes = append(r.notes, msg)
 		}
 		if err == nil && !ok && headless {
-			r.headless = true // still restore afterwards: it may have been half-applied
+			// Streaming now would show the PC's real screen (e.g. 5120x1440), not the size picked here.
+			// Put back anything half-applied and stop, saying why.
+			_, _, _ = be.LocalCommand(id, "display-restore", nil, 20)
+			r.headless = false
+			r.err = fmt.Errorf("the virtual display didn't switch to %d×%d: %s", st.W, st.H, msg)
+			return r
 		}
 		if mute {
 			r.wasMuted = osascript("output muted of (get volume settings)")
