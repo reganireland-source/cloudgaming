@@ -549,8 +549,10 @@ if ! openssl x509 -in "$SC/cert.pem" -noout >/dev/null 2>&1 || ! openssl pkey -i
   rm -f "$SC/cert.pem" "$SC/pkey.pem" "$SC/sunshine_state.json"
   openssl req -x509 -nodes -newkey rsa:2048 -days 3650 -subj "/CN=Sunshine Gamestream Host" -keyout "$SC/pkey.pem" -out "$SC/cert.pem" >/dev/null 2>&1 || say "WARNING: couldn't create Sunshine's certificate"
   chmod 600 "$SC/pkey.pem"
-  chown 1001:1001 "$SC/cert.pem" "$SC/pkey.pem" 2>/dev/null || true
 fi
+# The folder itself too: Sunshine (uid 1001) saves its login and paired devices here. Owned by root, it starts with
+# no login at all, pairing fails and its first-run page is open to anyone.
+chown -R 1001:1001 "$SC"
 KEEP_CONF="google-chrome discord lutris"
 for d in $KEEP_CONF; do mkdir -p "$SUN_DIR/conf/$d"; done
 
@@ -1287,6 +1289,22 @@ if [ "$HEALTH" != "healthy" ]; then
   LASTERR=$(docker logs --tail 200 cloudy 2>&1 | tr -d '\r' | grep -i -E 'error|fail|fatal|cannot|unable' | grep -v -i -E 'pass|secret|token|credential' | tail -1 | cut -c1-160)
   WHY=$(docker inspect -f '{{if .State.Health}}{{range .State.Health.Log}}{{.Output}}{{end}}{{end}}' cloudy 2>/dev/null | tr -d '\r' | grep -v -E '^[[:space:]]*$' | tail -1 | cut -c1-120)
   fail 85 "Sunshine container is '$HEALTH' after 20 minutes. Health check: $WHY. Last error: $LASTERR (full log: docker logs cloudy)"
+fi
+
+# Never leave Sunshine without its login (everything then redirects to its first-run page, /welcome). The container
+# sets the login when it starts, so one restart cures a data folder that wasn't writable before.
+no_login() { curl -sk -m 10 -o /dev/null -w '%{redirect_url}' https://localhost:47990/api/config | grep -q /welcome; }
+if no_login; then
+  say "Sunshine has no login yet: restarting it once"
+  docker restart cloudy >/dev/null 2>&1
+  for i in $(seq 1 30); do
+    sleep 10
+    [ "$(docker inspect -f '{{.State.Health.Status}}' cloudy 2>/dev/null)" = "healthy" ] && ! no_login && break
+  done
+  if no_login; then
+    docker stop cloudy >/dev/null 2>&1
+    fail 85 "Sunshine started without its login, so it was stopped (its setup page would have been open to anyone)"
+  fi
 fi
 
 # Browser play: pair Moonlight Web with Sunshine (no-op once paired).

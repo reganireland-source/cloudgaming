@@ -1265,6 +1265,14 @@ export class MachineService {
               fixes: ['Pair manually: open the Sunshine admin page, sign in, go to PIN and enter the PIN Moonlight shows.'],
             });
           }
+          if (result.status === 307) {
+            throw new FriendlyCloudError({
+              code: 'SUNSHINE_NO_LOGIN',
+              title: 'Sunshine on this machine has no login set',
+              explanation: 'Its setup did not finish properly (machines set up between 29 October and 27 December 2026 have this fault), so it cannot be paired.',
+              fixes: ['Update the machine\'s script and restart it (U in the terminal app, or "Update script" on the Machines page), then pair again once it is ready.'],
+            });
+          }
           if (result.problem) await op.info(`Still waiting… (${result.problem})`);
         }
         await new Promise((r) => setTimeout(r, 3000));
