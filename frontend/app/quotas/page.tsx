@@ -20,6 +20,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import CloudLogo from '@/components/CloudLogo';
+import QuotaRequestButton from '@/components/QuotaRequestButton';
 import { useAuth } from '@/components/AuthProvider';
 import {
   ACCESS_STYLE, RUN_MODES, fetchQuotaRequests, runRegionCheck,
@@ -42,6 +43,8 @@ const MARK: Record<Mark, { icon: string; label: string; cls: string }> = {
   na: { icon: '—', label: 'Not offered', cls: 'text-slate-600' },
 };
 const STATE: Record<RequestState, { label: string; cls: string }> = {
+  sending: { label: '… Sending', cls: 'text-neon-cyan' },
+  failed: { label: '✗ Not sent', cls: 'text-neon-pink' },
   open: { label: '⏳ Open', cls: 'text-neon-cyan' },
   approved: { label: '✓ Approved', cls: 'text-neon-lime' },
   partial: { label: '◑ Partly granted', cls: 'text-neon-amber' },
@@ -127,7 +130,7 @@ export default function QuotasPage() {
     return [...hist.requests].sort((a, b) => String(b.updated || b.created || '').localeCompare(String(a.updated || a.created || '')));
   }, [hist]);
   const counts = useMemo(() => {
-    const c: Record<RequestState, number> = { open: 0, approved: 0, partial: 0, denied: 0, cancelled: 0 };
+    const c: Record<RequestState, number> = { sending: 0, failed: 0, open: 0, approved: 0, partial: 0, denied: 0, cancelled: 0 };
     for (const q of requests) c[q.state]++;
     return c;
   }, [requests]);
@@ -233,6 +236,11 @@ export default function QuotasPage() {
                       })}
                       <td className="px-2 py-1 border-l border-white/10 text-[0.68rem] text-neon-cyan whitespace-nowrap">
                         {pend.map((q) => `${q.label.replace(/ \(.*\)$/, '')} → ${q.pending![0].requested}`).join(' · ')}
+                        {provider !== 'oracle' && (r.quotaDetail || []).filter((q) => q.short && !q.pending?.length && q.unlocks.length > 0).map((q) => (
+                          <span key={q.key} className="block text-slate-400 whitespace-normal">
+                            {q.label.replace(/ \(.*\)$/, '')}: <QuotaRequestButton provider={provider} region={r.region} quotaKey={q.key} label="+ Ask" onSent={() => load(false)} />
+                          </span>
+                        ))}
                       </td>
                     </tr>
                   );
@@ -250,7 +258,7 @@ export default function QuotasPage() {
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
               <h2 className="text-sm font-semibold text-slate-200">All quota requests on {cloud.label}</h2>
               <div role="radiogroup" aria-label="Filter requests" className="inline-flex rounded border border-white/10 overflow-hidden text-xs">
-                {(['all', 'open', 'approved', 'partial', 'denied', 'cancelled'] as const).map((f) => (
+                {(['all', 'open', 'approved', 'partial', 'denied', 'cancelled', 'failed'] as const).map((f) => (
                   <button key={f} type="button" role="radio" aria-checked={filter === f} onClick={() => setFilter(f)}
                     className={`px-2.5 py-1 border-l first:border-l-0 border-white/10 ${filter === f ? 'bg-neon-cyan/10 text-neon-cyan' : 'text-slate-400 hover:text-slate-200'}`}>
                     {f === 'all' ? `All (${requests.length})` : `${STATE[f].label.replace(/^\S+ /, '')} (${counts[f]})`}
@@ -276,7 +284,7 @@ export default function QuotasPage() {
                           <th className="font-normal py-1.5 px-2 text-right">Asked</th>
                           {provider === 'gcp' && <th className="font-normal py-1.5 px-2 text-right">Granted</th>}
                           <th className="font-normal py-1.5 px-2">Outcome</th><th className="font-normal py-1.5 px-2">Cloud says</th>
-                          <th className="font-normal py-1.5 px-2">Asked on</th><th className="font-normal py-1.5 px-2">Updated</th>
+                          <th className="font-normal py-1.5 px-2">Sent from</th><th className="font-normal py-1.5 px-2">Asked on</th><th className="font-normal py-1.5 px-2">Updated</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -287,7 +295,18 @@ export default function QuotasPage() {
                             <td className="py-1 px-2 text-right text-slate-100">{q.requested}</td>
                             {provider === 'gcp' && <td className="py-1 px-2 text-right">{q.granted ?? '—'}</td>}
                             <td className={`py-1 px-2 whitespace-nowrap ${STATE[q.state].cls}`}>{STATE[q.state].label}</td>
-                            <td className="py-1 px-2 text-slate-500 max-w-[22rem]">{q.status}</td>
+                            <td className="py-1 px-2 text-slate-500 max-w-[22rem]">
+                              {q.status}
+                              {q.tracked && (q.reason || q.events?.length || q.previousLimit != null) && (
+                                <details className="mt-0.5">
+                                  <summary className="cursor-pointer text-slate-400">details</summary>
+                                  {q.previousLimit != null && <p>You had {q.previousLimit} when you asked.</p>}
+                                  {q.reason && <p>Reason: {q.reason}</p>}
+                                  <ul className="mt-0.5">{(q.events || []).map((e, n) => <li key={n}>{new Date(e.at).toLocaleString()} · {e.state} · {e.note}</li>)}</ul>
+                                </details>
+                              )}
+                            </td>
+                            <td className="py-1 px-2 whitespace-nowrap text-slate-400">{q.tracked ? (q.sentFrom === 'tui' ? '⌨ Terminal app' : '🌐 Web app') : 'Cloud console'}</td>
                             <td className="py-1 px-2 whitespace-nowrap text-slate-400">{day(q.created)}</td>
                             <td className="py-1 px-2 whitespace-nowrap text-slate-400">{day(q.updated)}</td>
                           </tr>

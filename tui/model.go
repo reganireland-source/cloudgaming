@@ -23,6 +23,7 @@ const (
 	scrCosts
 	scrRegions
 	scrWizard
+	scrInfra
 )
 
 type detailTab int
@@ -170,6 +171,15 @@ type model struct {
 	cloudSel       int
 	regSel         int
 	readyOnly      bool
+	infraSel       int
+	infraCloud     int  // 0 = every cloud, else one of infraClouds
+	infraAvail     bool // show the regions you could deploy to
+	infraErr       string
+	catalog        *Catalog
+	ivp            viewport.Model
+	quotaSel       int                   // the quota chosen with [ ] in the selected region
+	quotaFix       string                // the command that fixes a refused permission (c copies it)
+	quotaReqs      map[string]*QuotaReqs // provider → every quota request on it
 	rvp            viewport.Model
 
 	local     []LocalMachine // your own PCs: listed with the cloud machines (Machines, Performance, Dashboard)
@@ -204,7 +214,7 @@ func newModel(be Backend, cfg config, demo bool) *model {
 	return &model{
 		be: be, cfg: cfg, demo: demo, w: 120, h: 36, spin: sp,
 		tele: map[string]*Telemetry{}, teleErr: map[string]string{}, conn: map[string]*Connection{}, mops: map[string][]OpSummary{},
-		localTele: map[string]*Telemetry{}, last: map[string]time.Time{}, inflight: map[string]bool{},
+		localTele: map[string]*Telemetry{}, last: map[string]time.Time{}, inflight: map[string]bool{}, quotaReqs: map[string]*QuotaReqs{}, quotaSel: -1,
 		rangeIx: 0, login: newLogin(),
 		vp: viewport.New(60, 20), pvp: viewport.New(60, 20), dvp: viewport.New(60, 20), cvp: viewport.New(60, 20), rvp: viewport.New(60, 20),
 	}
@@ -494,6 +504,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.inflight["inv"] = false
 		if msg.err == nil {
 			m.inv = msg.inv
+			m.infraErr = ""
+		} else if m.screen == scrInfra && m.inv == nil {
+			m.infraErr = msg.err.Error()
 		}
 		return m, nil
 	case optionsMsg:
@@ -533,6 +546,29 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.setNotice("Regions re-checked live.", false)
 		}
 		return m, nil
+	case catalogMsg:
+		m.inflight["catalog"] = false
+		if msg.err != nil {
+			m.infraErr = msg.err.Error()
+			return m, nil
+		}
+		m.infraErr = ""
+		m.catalog = msg.c
+		return m, nil
+	case quotaReqsMsg:
+		m.inflight["qreq:"+msg.provider] = false
+		if msg.err != nil {
+			if errors.Is(msg.err, ErrUnauthorized) {
+				return m, m.signedOut()
+			}
+			return m, nil
+		}
+		m.quotaReqs[msg.provider] = msg.r
+		return m, nil
+	case quotaPreviewMsg:
+		return m, m.onQuotaPreview(msg)
+	case quotaSentMsg:
+		return m, m.onQuotaSent(msg)
 	case actMsg:
 		return m, m.onAct(msg)
 	case moonlightDoneMsg:
@@ -747,10 +783,25 @@ func (m *model) pollDue() tea.Cmd {
 			m.inflight["costs"] = true
 			cmds = append(cmds, m.cmdCosts(false))
 		}
+	case scrInfra:
+		if m.catalog == nil && m.due("catalog", 15*time.Second) {
+			m.inflight["catalog"] = true
+			cmds = append(cmds, m.cmdCatalog())
+		}
+		if m.due("inv", 10*time.Second) {
+			m.inflight["inv"] = true
+			cmds = append(cmds, m.cmdInv())
+		}
 	case scrRegions:
 		if m.due("regions", 5*time.Minute) {
 			m.inflight["regions"] = true
 			cmds = append(cmds, m.cmdRegions(false))
+		}
+		if c := m.cloud(); c != nil && c.Connected && c.Provider != "" {
+			if k := "qreq:" + c.Provider; m.due(k, time.Minute) {
+				m.inflight[k] = true
+				cmds = append(cmds, m.cmdQuotaReqs(c.Provider))
+			}
 		}
 	}
 	return tea.Batch(cmds...)
@@ -821,6 +872,11 @@ func (m *model) onKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.screen = scrRegions
 		m.last["regions"] = time.Time{}
 		return m, nil
+	case "7":
+		m.screen = scrInfra
+		m.last["inv"] = time.Time{}
+		m.last["catalog"] = time.Time{}
+		return m, nil
 	case "n":
 		return m, m.openWizard()
 	case "P":
@@ -853,6 +909,8 @@ func (m *model) onKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.costsKey(k)
 	case scrRegions:
 		return m.regionsKey(k)
+	case scrInfra:
+		return m.infraKey(k)
 	}
 	return m, nil
 }

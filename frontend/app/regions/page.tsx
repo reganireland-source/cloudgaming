@@ -22,6 +22,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import Link from 'next/link';
 import CloudLogo from '@/components/CloudLogo';
 import MegaQuotaCommand from '@/components/MegaQuotaCommand';
+import QuotaRequestButton from '@/components/QuotaRequestButton';
 import { useAuth } from '@/components/AuthProvider';
 import { fillCommand, useCommandContext } from '@/lib/commandContext';
 import { ACCESS_STYLE, RUN_MODES, quotaInUse, runRegionCheck, type AccessReport, type AccessStatus, type RegionAccess, type RunCell, type CheckLine } from '@/lib/regionAccess';
@@ -297,7 +298,7 @@ export default function RegionsPage() {
                       {isOpen && (
                         <tr className="bg-white/[0.02]">
                           <td colSpan={5} className="px-2.5 py-3">
-                            <Detail cell={openCell!} cloudLabel={report.clouds.find((x) => x.provider === open!.provider)?.label || open!.provider} onClose={() => setOpen(null)} />
+                            <Detail cell={openCell!} onSent={() => load(false)} cloudLabel={report.clouds.find((x) => x.provider === open!.provider)?.label || open!.provider} onClose={() => setOpen(null)} />
                           </td>
                         </tr>
                       )}
@@ -338,7 +339,7 @@ function Chip({ status, mode = 'auto', inUse = false }: { status: AccessStatus; 
   );
 }
 
-function Detail({ cell, cloudLabel, onClose }: { cell: { regions: RegionAccess[] }; cloudLabel: string; onClose: () => void }) {
+function Detail({ cell, cloudLabel, onClose, onSent }: { cell: { provider?: string; regions: RegionAccess[] }; cloudLabel: string; onClose: () => void; onSent: () => void }) {
   const { user } = useAuth();
   const { ctx } = useCommandContext(!!user); // fills the email etc. into commands
   return (
@@ -357,7 +358,7 @@ function Detail({ cell, cloudLabel, onClose }: { cell: { regions: RegionAccess[]
             <p className="text-[0.7rem] text-slate-400">⊘ {r.notSold.join(' and ')} machines aren’t sold in this region — only the other GPU{r.notSold.length > 1 ? 's' : ''} can launch here.</p>
           )}
           {r.run && <RunGrid r={r} />}
-          {r.quotaDetail && <QuotaList r={r} />}
+          {r.quotaDetail && <QuotaList r={r} provider={cell.provider || ''} onSent={onSent} />}
           {!r.quotaDetail && (r.quotas.length > 0 || r.spot) && (
             <ul className="text-[0.7rem] text-slate-400 tabular-nums space-y-0.5">
               {r.quotas.map((q) => <QuotaRow key={q.label} q={q} />)}
@@ -436,7 +437,7 @@ function RunGrid({ r }: { r: RegionAccess }) {
 }
 
 /** Each quota: how much, what it unlocks, and any open increase request. */
-function QuotaList({ r }: { r: RegionAccess }) {
+function QuotaList({ r, provider, onSent }: { r: RegionAccess; provider: string; onSent: () => void }) {
   // Google's request command needs a contact email: Config's quota email, else the sign-in one.
   const { user } = useAuth();
   const { ctx } = useCommandContext(!!user);
@@ -478,6 +479,7 @@ function QuotaList({ r }: { r: RegionAccess }) {
               </span>
               {q.request && !q.pending?.length && q.unlocks.length > 0 && (
                 <div className="mt-1 ml-3 pl-2 border-l border-neon-amber/30 space-y-1">
+                  {provider !== 'oracle' && <QuotaRequestButton provider={provider} region={r.region} quotaKey={q.key} onSent={onSent} />}
                   {q.request.consoleUrl && (
                     <a href={q.request.consoleUrl} target="_blank" rel="noreferrer" className="inline-block text-neon-cyan hover:underline">{q.request.consoleLabel || 'Request more'} ↗</a>
                   )}

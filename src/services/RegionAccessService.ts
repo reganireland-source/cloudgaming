@@ -152,6 +152,9 @@ export interface CloudAccess {
 const CACHE_MS = 10 * 60_000;
 const cache = new Map<string, { at: number; value: CloudAccess }>();
 
+/** Forget the kept check of one cloud (after a quota request is sent, so the next look shows it waiting). */
+export function forgetRegionAccess(userId: string, cloud: string): void { cache.delete(`${userId}:${cloud}`); }
+
 /** Run `fn` over items, at most `n` at a time (clouds rate-limit bursts). */
 async function mapLimit<T, R>(items: T[], n: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out: R[] = new Array(items.length);

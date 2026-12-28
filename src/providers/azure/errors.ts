@@ -377,3 +377,14 @@ export function isAzureNotFound(error: unknown): boolean {
   if ((error as any)?.statusCode === 404) return true;
   return /ResourceNotFound|ResourceGroupNotFound|\bNotFound\b|was not found/i.test(text);
 }
+
+/** Does an Azure permission pattern like "Microsoft.Compute/*" cover this action? */
+function covers(pattern: string, action: string): boolean {
+  const regex = new RegExp('^' + pattern.split('*').map((p) => p.replace(/[.+?^${}()|[\]\\/]/g, '\\$&')).join('.*') + '$', 'i');
+  return regex.test(action);
+}
+
+/** Does this login's permission list (AzureProvider.getPermissions) allow an action? */
+export function azureAllows(perms: Array<{ actions: string[]; notActions: string[] }>, action: string): boolean {
+  return perms.some((p) => p.actions.some((a) => covers(a, action)) && !p.notActions.some((n) => covers(n, action)));
+}

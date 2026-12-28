@@ -16,6 +16,7 @@ type DemoBackend struct {
 	ops       []*demoOp
 	nextOp    int
 	localMode string // the demo PC's saved default: mirror or headless
+	quota     []QuotaReq
 }
 
 type demoMachine struct {
@@ -519,6 +520,12 @@ func (d *DemoBackend) Inventory(refresh bool) (*Inventory, error) {
 		"azure": {Label: "Azure", Machines: 0, Monthly: 3.4},
 	}
 	inv.Items = []InvItem{
+		{Provider: "gcp", Type: "vm", Name: "GCP-IOWA-L4-GOOD-S-BS-1", Region: "us-central1", Status: "running", HourlyCost: 0.85, MonthlyCost: 0},
+		{Provider: "gcp", Type: "disk", Name: "GCP-IOWA-L4-GOOD-S-BS-1 boot", Region: "us-central1", Status: "in use", SizeGb: 150, MonthlyCost: 16},
+		{Provider: "aws", Type: "vm", Name: "AWS-MUMBAI-L4-GOOD-S-BS-1", Region: "ap-south-1", Status: "stopped", HourlyCost: 0.8},
+		{Provider: "aws", Type: "disk", Name: "AWS-MUMBAI-L4-GOOD-S-BS-1 boot", Region: "ap-south-1", Status: "in use", SizeGb: 100, MonthlyCost: 4},
+		{Provider: "azure", Type: "vm", Name: "AZ-TEXAS-T4-GOOD-S-1", Region: "southcentralus", Status: "starting", HourlyCost: 0.6},
+		{Provider: "gcp", Type: "network", Name: "cloudgaming-net", Region: "global", Status: "ready"},
 		{Provider: "aws", Type: "disk", Name: "vol-0a1b2c (old test)", Region: "us-east-1", Status: "available", SizeGb: 100, MonthlyCost: 8, Orphan: true, OrphanReason: "Disk not attached to any machine"},
 		{Provider: "azure", Type: "snapshot", Name: "snap-leftover-3", Region: "southcentralus", Status: "ready", SizeGb: 40, MonthlyCost: 1.6, Orphan: true, OrphanReason: "Snapshot the app has no record of"},
 	}
@@ -654,4 +661,37 @@ func (d *DemoBackend) RegionAccess(refresh bool) (*RegionAccessResp, error) {
 	}}
 	oracle := CloudAccess{Provider: "oracle", Label: "Oracle", Connected: false}
 	return &RegionAccessResp{GeneratedAt: time.Now().UTC().Format(time.RFC3339), Clouds: []CloudAccess{gcp, aws, azure, oracle}}, nil
+}
+
+// ---- quota requests (made up, kept in memory) ----------------------------------------------
+
+func (d *DemoBackend) QuotaRequests(provider string) (*QuotaReqs, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := &QuotaReqs{Provider: provider, Readable: true}
+	for i := len(d.quota) - 1; i >= 0; i-- {
+		out.Requests = append(out.Requests, d.quota[i])
+	}
+	return out, nil
+}
+
+func (d *DemoBackend) QuotaPreview(provider, region, key string, want int) (*QuotaPreview, error) {
+	p := &QuotaPreview{Label: "NVIDIA L4 GPUs", Unit: "GPUs", Limit: 0, Suggested: 1, NeedsReason: provider == "gcp", DefaultReason: "Personal cloud gaming (GGGH)", Email: "you@example.com"}
+	p.Call.API = "PATCH https://cloudquotas.googleapis.com/v1/projects/demo/locations/global/quotaPreferences/gggh-demo"
+	p.Call.Body = map[string]any{"quotaConfig": map[string]any{"preferredValue": fmt.Sprint(maxInt(want, 1))}}
+	yes := true
+	p.Permission.Can, p.Permission.Why = &yes, "Demo: your saved key may send this."
+	return p, nil
+}
+
+func (d *DemoBackend) QuotaSend(provider, region, key string, want int, reason string) (*QuotaReq, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	prev := 0.0
+	now := time.Now().UTC().Format(time.RFC3339)
+	q := QuotaReq{ID: fmt.Sprintf("demo-%d", len(d.quota)+1), Region: region, Key: key, Label: "NVIDIA L4 GPUs", Requested: float64(want), State: "open", Status: "being processed",
+		Created: now, Updated: now, Tracked: true, SentFrom: "tui", Reason: reason, PreviousLimit: &prev,
+		Events: []QuotaEvent{{At: now, State: "sending", Note: "asked from the terminal app"}, {At: now, State: "open", Note: "sent to the cloud"}}}
+	d.quota = append(d.quota, q)
+	return &q, nil
 }

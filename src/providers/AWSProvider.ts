@@ -79,7 +79,7 @@ import {
 } from './aws/catalog';
 import { RESOURCE_TAG, STREAMING_FIREWALL_NAME, SUNSHINE_PORT_RANGES } from './shared/streaming';
 import { AWS_USER_DATA_LIMIT, buildSetupScript } from './shared/setupScript';
-import type { InventoryItem, BillingActuals, BillingDay, CloudInvoice, CloudInvoices } from './shared/types';
+import type { InventoryItem, BillingActuals, BillingDay, CloudInvoice, CloudInvoices, QuotaAsk, QuotaCall, QuotaPermission, QuotaSent } from './shared/types';
 import { env } from '../config/env';
 
 /** The parsed, checked credentials. */
@@ -1541,6 +1541,38 @@ export class AWSProvider extends CloudProvider {
     } catch {
       return null;
     }
+  }
+
+  /** The request that asks AWS for more (Service Quotas has no field for a reason). */
+  quotaCall(ask: QuotaAsk): QuotaCall {
+    return { api: `servicequotas.${ask.region}.amazonaws.com RequestServiceQuotaIncrease`, body: { ServiceCode: 'ec2', QuotaCode: ask.key, DesiredValue: ask.want } };
+  }
+
+  /** AWS has no dry run for this; IAM's policy simulator can tell, if the key may use it. */
+  async quotaPermission(_ask: QuotaAsk): Promise<QuotaPermission> {
+    const action = 'servicequotas:RequestServiceQuotaIncrease';
+    const fix = ['aws iam attach-user-policy --user-name <your IAM user> --policy-arn arn:aws:iam::aws:policy/ServiceQuotasFullAccess'];
+    try {
+      const { arn } = await this.getCallerIdentity();
+      if (/:root$/.test(arn)) return { can: true, why: 'Your saved AWS key may send this (account owner).' };
+      const user = arn.match(/:user\/(?:.*\/)?([^/]+)$/)?.[1];
+      if (user) fix[0] = fix[0].replace('<your IAM user>', user);
+      const role = arn.match(/^arn:([\w-]+):sts::(\d+):assumed-role\/([^/]+)\//);
+      const source = role ? `arn:${role[1]}:iam::${role[2]}:role/${role[3]}` : arn;
+      const r = await new AWS.IAM(this.clientConfig('us-east-1')).simulatePrincipalPolicy({ PolicySourceArn: source, ActionNames: [action] }).promise();
+      return r.EvaluationResults?.[0]?.EvalDecision === 'allowed'
+        ? { can: true, why: 'Your saved AWS key may send this.' }
+        : { can: false, why: 'Your saved AWS key may not ask for more quota. Attach “ServiceQuotasFullAccess” to its IAM user (run this in CloudShell):', fix };
+    } catch {
+      return { can: null, why: 'AWS won’t say in advance whether your key may send this. If it may not, AWS refuses it and nothing changes. To allow it (run this in CloudShell):', fix };
+    }
+  }
+
+  async sendQuotaRequest(ask: QuotaAsk): Promise<QuotaSent> {
+    // No retries: a repeat after a lost answer would only be refused as a duplicate and hide that the first one worked.
+    const sq = new AWS.ServiceQuotas({ ...this.clientConfig(ask.region), maxRetries: 0 });
+    const r = await sq.requestServiceQuotaIncrease({ ServiceCode: 'ec2', QuotaCode: ask.key, DesiredValue: ask.want }).promise();
+    return { id: r.RequestedQuota?.Id || null, status: String(r.RequestedQuota?.Status || 'pending').toLowerCase().replace(/_/g, ' ') };
   }
 
   async getEc2Quota(region: string, quotaCode: string): Promise<number> {

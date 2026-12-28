@@ -35,7 +35,7 @@ import compute from '@google-cloud/compute';
 import { JWT } from 'google-auth-library';
 import { CloudProvider, ProviderConfig, LaunchOptions, SnapshotInfo, RestoreOptions } from './Provider';
 import { RegionData } from '../types';
-import type { InventoryItem, BillingActuals, BillingDay, CloudInvoice, CloudInvoices } from './shared/types';
+import type { InventoryItem, BillingActuals, BillingDay, CloudInvoice, CloudInvoices, QuotaAsk, QuotaCall, QuotaPermission, QuotaSent } from './shared/types';
 import { RESOURCE_TAG } from './shared/streaming';
 import { FriendlyCloudError, isZoneSpecificError, toFriendlyError } from './gcp/errors';
 import {
@@ -1182,6 +1182,58 @@ export class GCPProvider extends CloudProvider {
     } catch {
       return null;
     }
+  }
+
+  /**
+   * The request that asks Google for more: one PATCH that creates the quota
+   * preference, or changes the one you already have (Google allows a single
+   * one per quota and region). The id of a new one comes from the quota
+   * itself, so sending the same thing twice can't make two.
+   */
+  quotaCall(ask: QuotaAsk): QuotaCall {
+    const { quotaId, dimensions } = quotaRequestOf(ask.key, ask.region);
+    const id = ask.existingId || `gggh-${crypto.createHash('sha1').update(`${quotaId}|${JSON.stringify(dimensions)}`).digest('hex').slice(0, 20)}`;
+    return {
+      api: `PATCH https://cloudquotas.googleapis.com/v1/projects/${this.projectId}/locations/global/quotaPreferences/${id}?allowMissing=true`,
+      body: {
+        service: 'compute.googleapis.com', quotaId, dimensions,
+        quotaConfig: { preferredValue: String(ask.want) },
+        contactEmail: ask.email, justification: ask.reason,
+      },
+    };
+  }
+
+  private async patchQuota(ask: QuotaAsk, validateOnly: boolean): Promise<any> {
+    const { api, body } = this.quotaCall(ask);
+    const jwt = new JWT({ email: this.clientEmail, key: this.privateKey, scopes: ['https://www.googleapis.com/auth/cloud-platform'] });
+    const res: any = await jwt.request({ url: `${api.slice(6)}${validateOnly ? '&validateOnly=true' : ''}`, method: 'PATCH', data: body, retry: false, timeout: 30_000 } as any);
+    return res.data;
+  }
+
+  /** Google checks the whole request, permission included, without sending it (validateOnly). */
+  async quotaPermission(ask: QuotaAsk): Promise<QuotaPermission> {
+    try {
+      await this.patchQuota(ask, true);
+      return { can: true, why: 'Google checked this request and would accept it for review.' };
+    } catch (error: any) {
+      const e = error?.response?.data?.error;
+      const text = String(e?.message || error?.message || error);
+      if (!e) return { can: null, why: `Couldn’t check with Google first: ${text}` };
+      if (/has not been used|is disabled|SERVICE_DISABLED/i.test(text)) {
+        return { can: false, why: 'The Cloud Quotas API is switched off in your project.', fix: [`gcloud services enable cloudquotas.googleapis.com --project=${this.projectId}`] };
+      }
+      if (Number(e.code) === 403) {
+        return { can: false, why: 'Your saved Google key may read quotas but not ask for more. Give its service account the “Cloud Quotas Admin” role (run this in Cloud Shell):',
+          fix: [`gcloud projects add-iam-policy-binding ${this.projectId} --member=serviceAccount:${this.clientEmail} --role=roles/cloudquotas.admin --condition=None`] };
+      }
+      if (Number(e.code) >= 500 || Number(e.code) === 429) return { can: null, why: `Google couldn’t check it just now: ${text}` };
+      return { can: false, why: `Google wouldn’t accept this request: ${text}` };
+    }
+  }
+
+  async sendQuotaRequest(ask: QuotaAsk): Promise<QuotaSent> {
+    const p = await this.patchQuota(ask, false);
+    return { id: String(p?.name || '').split('/').pop() || null, status: p?.reconciling ? 'being processed' : p?.quotaConfig?.stateDetail || 'sent to Google' };
   }
 
   /**

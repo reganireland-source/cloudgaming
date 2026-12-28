@@ -122,11 +122,27 @@ export async function runRegionCheck(refresh: boolean, onLines: (lines: CheckLin
 }
 
 /** Every quota request on one cloud, any outcome (GET /api/regions/quota-requests). */
-export type RequestState = 'open' | 'approved' | 'partial' | 'denied' | 'cancelled';
+export type RequestState = 'open' | 'approved' | 'partial' | 'denied' | 'cancelled' | 'sending' | 'failed';
+export interface RequestEvent { at: string; state: string; note: string }
 export interface QuotaRequestRecord {
   id: string; region: string; key: string; label: string; requested: number; granted: number | null;
   state: RequestState; status: string; created?: string; updated?: string;
+  /** true = GGGH sent it (so it knows who, why and the timeline); false = found in the cloud's own list. */
+  tracked?: boolean; trackId?: string; sentFrom?: 'web' | 'tui'; reason?: string | null; previousLimit?: number; events?: RequestEvent[];
 }
 export interface QuotaRequestHistory { provider: string; readable: boolean; note?: string; requests: QuotaRequestRecord[]; checkedAt: string }
 export const fetchQuotaRequests = (provider: string) =>
   apiFetch<QuotaRequestHistory>(`/regions/quota-requests?provider=${encodeURIComponent(provider)}`);
+
+/** What would be sent, and whether the saved key may send it (POST /api/regions/quota-requests/preview). */
+export interface QuotaPreview {
+  provider: string; region: string; key: string; label: string; unit: 'GPUs' | 'vCPUs'; limit: number; used: number | null;
+  suggested: number; needsReason: boolean; defaultReason: string; email: string;
+  call: { api: string; body: Record<string, unknown> };
+  permission: { can: boolean | null; why: string; fix?: string[] };
+  waiting?: { requested: number; status: string };
+}
+export const previewQuotaRequest = (provider: string, region: string, key: string, want?: number) =>
+  apiFetch<QuotaPreview>('/regions/quota-requests/preview', { method: 'POST', body: { provider, region, key, want } });
+export const sendQuotaRequest = (provider: string, region: string, key: string, want: number, reason?: string) =>
+  apiFetch<QuotaRequestRecord>('/regions/quota-requests', { method: 'POST', body: { provider, region, key, want, reason, from: 'web' } });

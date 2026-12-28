@@ -47,6 +47,8 @@ func (m *model) View() string {
 			body = withMoreHint(m.cvp)
 		case scrRegions:
 			body = m.regionsView(m.w, bodyH)
+		case scrInfra:
+			body = m.infraView(m.w, bodyH)
 		case scrWizard:
 			body = m.wizardView(m.w, bodyH)
 		}
@@ -123,16 +125,19 @@ func (m *model) header() string {
 		}
 		return sDim.Render(" "+n+" ") + sText.Render(label) + " "
 	}
-	costsLabel, regionsLabel := "Costs & billing", "Regions & quotas"
+	costsLabel, regionsLabel, mapLabel := "Costs & billing", "Regions & quotas", "Infrastructure Map"
 	if m.w < 120 {
 		costsLabel, regionsLabel = "Costs", "Regions"
+	}
+	if m.w < 150 {
+		mapLabel = "Map"
 	}
 	dashLabel, perfLabel := "Dashboard", "Performance"
 	if m.w < 100 {
 		dashLabel, perfLabel = "Dash", "Perf"
 	}
 	line2 := tab("1", dashLabel, m.screen == scrDashboard) + tab("2", "Machines", m.screen == scrMachines) + tab("3", perfLabel, m.screen == scrPerf) +
-		tab("4", "Activity", m.screen == scrActivity) + tab("5", costsLabel, m.screen == scrCosts) + tab("6", regionsLabel, m.screen == scrRegions)
+		tab("4", "Activity", m.screen == scrActivity) + tab("5", costsLabel, m.screen == scrCosts) + tab("6", regionsLabel, m.screen == scrRegions) + tab("7", mapLabel, m.screen == scrInfra)
 	if m.screen == scrWizard {
 		line2 += pill("n New machine", gViol)
 	}
@@ -181,7 +186,7 @@ func wrapHints(pairs [][2]string, w int) []string {
 }
 
 func (m *model) hintPairs() [][2]string {
-	global := [][2]string{{"1-6", "screens"}, {"n", "new machine"}, {"P", "make this a local PC"}, {"ctrl+r", "refresh"}, {"?", "help"}, {"L", "sign out"}, {"q", "quit"}}
+	global := [][2]string{{"1-7", "screens"}, {"n", "new machine"}, {"P", "make this a local PC"}, {"ctrl+r", "refresh"}, {"?", "help"}, {"L", "sign out"}, {"q", "quit"}}
 	switch {
 	case m.prompt != nil:
 		switch m.prompt.kind {
@@ -230,7 +235,9 @@ func (m *model) hintPairs() [][2]string {
 	case m.screen == scrCosts:
 		return append([][2]string{{"↑↓ J K", "scroll"}, {"r", "reload"}, {"R", "ask clouds for fresh bills"}}, global...)
 	case m.screen == scrRegions:
-		return append([][2]string{{"←→", "cloud"}, {"↑↓", "region"}, {"f", "ready only / all"}, {"c", "copy fix command"}, {"o", "open console"}, {"J K", "scroll"}, {"r", "reload"}, {"R", "re-check live"}}, global...)
+		return append([][2]string{{"←→", "cloud"}, {"↑↓", "region"}, {"f", "ready only / all"}, {"[ ]", "choose quota"}, {"a", "ask the cloud for more"}, {"c", "copy fix command"}, {"o", "open console"}, {"J K", "scroll"}, {"r", "reload"}, {"R", "re-check live"}}, global...)
+	case m.screen == scrInfra:
+		return append([][2]string{{"↑↓", "region"}, {"c", "cloud filter"}, {"a", "regions you could use"}, {"enter", "machines"}, {"J K", "scroll"}, {"r", "ask the clouds now"}}, global...)
 	case m.screen == scrDashboard:
 		return append([][2]string{{"↑↓ J K", "scroll"}, {"r", "refresh"}}, global...)
 	case m.screen == scrPerf:

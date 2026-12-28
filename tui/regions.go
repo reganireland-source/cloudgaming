@@ -78,23 +78,27 @@ func (m *model) regionsKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "left", "h", "shift+tab":
 		if m.regions != nil && len(m.regions.Clouds) > 0 {
 			m.cloudSel = (m.cloudSel + len(m.regions.Clouds) - 1) % len(m.regions.Clouds)
-			m.regSel = 0
+			m.regSel, m.quotaSel = 0, -1
+			m.last = dropKeys(m.last, "qreq:")
 			m.rvp.GotoTop()
 		}
 	case "right", "l", "tab":
 		if m.regions != nil && len(m.regions.Clouds) > 0 {
 			m.cloudSel = (m.cloudSel + 1) % len(m.regions.Clouds)
-			m.regSel = 0
+			m.regSel, m.quotaSel = 0, -1
+			m.last = dropKeys(m.last, "qreq:")
 			m.rvp.GotoTop()
 		}
 	case "up", "k":
 		if m.regSel > 0 {
 			m.regSel--
+			m.quotaSel = -1
 			m.rvp.GotoTop()
 		}
 	case "down", "j":
 		if m.regSel < len(list)-1 {
 			m.regSel++
+			m.quotaSel = -1
 			m.rvp.GotoTop()
 		}
 	case "f":
@@ -107,13 +111,20 @@ func (m *model) regionsKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.rvp.HalfViewUp()
 	case "r":
 		m.last["regions"] = zeroTime
+		m.last = dropKeys(m.last, "qreq:")
 		m.setNotice("Reloading (the server keeps results for 10 minutes).", false)
 	case "R":
 		m.regionsLoading = true
 		m.setNotice("Checking every region live with each cloud: this can take a minute…", false)
 		return m, m.cmdRegions(true)
+	case "[", "]", "a":
+		return m, m.quotaKey(k.String(), m.selectedRegion(list))
 	case "c":
-		if cmd := m.fixCommand(list); cmd != "" {
+		if m.quotaFix != "" {
+			copyText(m.quotaFix)
+			m.quotaFix = ""
+			m.setNotice("Permission fix copied: paste it in the cloud's shell, then press a again.", false)
+		} else if cmd := m.fixCommand(list); cmd != "" {
 			copyText(cmd)
 			m.setNotice("Command copied to the clipboard.", false)
 		} else {
@@ -301,8 +312,9 @@ func (m *model) regionDetail(r *RegionAccess, w int) string {
 		}
 	}
 	if len(quotas) > 0 {
-		b.WriteString("\n" + sectionTitle("YOUR QUOTAS (what the cloud lets you use)") + "\n")
-		for _, q := range quotas {
+		b.WriteString("\n" + sectionTitle("YOUR QUOTAS (what the cloud lets you use)  [ ] choose · a ask for more") + "\n")
+		_, selQ := m.selectedQuota(r)
+		for qi, q := range quotas {
 			used := "usage not reported"
 			g := ""
 			if q.Used != nil {
@@ -311,7 +323,11 @@ func (m *model) regionDetail(r *RegionAccess, w int) string {
 			} else {
 				used = fmt.Sprintf("limit %.0f %s", q.Limit, q.Unit)
 			}
-			line := sText.Render(pad(truncate(q.Label, 30), 31)) + g + sText.Render(used)
+			mark := "  "
+			if qi == selQ && len(r.QuotaDetail) > 0 {
+				mark = sAccent.Render("▸ ")
+			}
+			line := mark + sText.Render(pad(truncate(q.Label, 28), 29)) + g + sText.Render(used)
 			if q.Short {
 				line += "  " + pill("TOO LOW", gAmber)
 			}
@@ -330,6 +346,8 @@ func (m *model) regionDetail(r *RegionAccess, w int) string {
 	if r.PendingNote != "" {
 		b.WriteString(sDim.Render(strings.Join(wrap(r.PendingNote, w), "\n")) + "\n")
 	}
+
+	b.WriteString(m.requestsSection(r, w))
 
 	// what can run here
 	if len(r.Run) > 0 {

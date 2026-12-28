@@ -36,7 +36,7 @@
 
 import { toFriendlyError } from '../errors';
 import { AzureProvider, AzureCredentials } from '../AzureProvider';
-import { PORTAL, CREATE_SP_COMMAND } from './errors';
+import { PORTAL, CREATE_SP_COMMAND, azureAllows } from './errors';
 import { CredentialCheck, ProviderSetupModule, outcome } from '../shared/types';
 import { AZURE_SHAPES, DEFAULT_REGION, T4_QUOTA_FAMILY, findRegion } from './catalog';
 
@@ -52,16 +52,6 @@ const NEEDED_ACTIONS = [
   'Microsoft.Compute/virtualMachines/write',
   'Microsoft.Compute/snapshots/write',
 ];
-
-/** Does an Azure permission pattern like "Microsoft.Compute/*" cover this action? */
-function covers(pattern: string, action: string): boolean {
-  const regex = new RegExp('^' + pattern.split('*').map((p) => p.replace(/[.+?^${}()|[\]\\/]/g, '\\$&')).join('.*') + '$', 'i');
-  return regex.test(action);
-}
-
-function allowed(perms: Array<{ actions: string[]; notActions: string[] }>, action: string): boolean {
-  return perms.some((p) => p.actions.some((a) => covers(a, action)) && !p.notActions.some((n) => covers(n, action)));
-}
 
 /** Turn any error into a failed/warning check with the friendly explanation. */
 function checkFromError(id: string, label: string, status: 'fail' | 'warn', error: unknown): CredentialCheck {
@@ -197,7 +187,7 @@ export const AZURE_SETUP: ProviderSetupModule = {
       let missing: string[] | undefined;
       try {
         const perms = await provider.getPermissions();
-        missing = NEEDED_ACTIONS.filter((a) => !allowed(perms, a));
+        missing = NEEDED_ACTIONS.filter((a) => !azureAllows(perms, a));
       } catch {
         missing = undefined; // couldn't list permissions — judged at first launch instead
       }

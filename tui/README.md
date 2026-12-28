@@ -75,6 +75,7 @@ gives the two-pane layout; narrower terminals stack it.
 | **4 Activity** | Every operation (launch, start, stop, shelve...) and a live step-by-step log |
 | **5 Costs & billing** | Today / this week / this month and the projected month (gauge against what you've spent), what's running now and what you pay when everything is idle, leftovers that still bill, a stacked 30-day chart (disks, machine time, data transfer), each cloud's estimate against what it actually billed, and recent invoices |
 | **6 Regions & quotas** | For each cloud: every region with whether you can use it (ready, no quota, not enabled, not sold there), your GPU quotas against what you use, what you can run in each region (normal / spot / big screen), and the exact fix and command for each gap (`c` copies it, `o` opens the console) |
+| **7 Infrastructure Map** | The web app's map, in ASCII: a world map with a letter per cloud (`G` Google, `A` AWS, `Z` Azure, `O` Oracle) and a glyph for its state (`*` running, `~` changing, `o` stopped, `x` problem, `-` resources only, `!` orphan), the running / standing / orphan cost strip, and a list of what is in each region with every disk, snapshot and network. `↑↓` choose a region, `c` one cloud at a time, `a` show where you could deploy, `enter` jump to Machines, `r` ask the clouds now. Refreshes every 10 s |
 | **n New machine** | The launch wizard: what it is for, cloud, region, size (light / standard / heavy), options, extra tools, review |
 
 Keys (press `?` in the app for the list): `s` start, `x` stop, `z` shelve, `r` restore, `p` pair
@@ -102,3 +103,12 @@ Moonlight (runs `moonlight pair` here), `u`/`U` update the on-machine script (an
 - **Away from home.** If GGGH has a tested internet address for the PC (set up in the web app), `m` → start tries your network first and then that address, with the bitrate held at 25 Mbps.
 - **AeroSpace.** If you use the AeroSpace tiling window manager, pick the display under *Your screen*: the TUI focuses that monitor before Moonlight starts and moves the Moonlight window there if it opens elsewhere. Needs `aerospace` on your PATH.
 - **HDR.** The launcher has an HDR row: on by default for your own PCs, off for cloud machines (their GPUs and virtual screens can't produce HDR). It needs HEVC or AV1 (H.264 can't carry HDR, so it turns itself off), HDR switched on in Windows for the PC's screen (with Headless: a virtual display that offers HDR), and a screen on this computer that can show it. When any of those is missing, Moonlight streams normal colour.
+
+
+## Asking a cloud for more quota
+
+On **Regions & quotas** (6), `[` `]` choose a quota (the first one that is too low is chosen for you) and `a` asks the cloud for more:
+you type the new total, see exactly what will be sent and whether your saved key may send it, then confirm. Google, AWS and Azure are
+supported (Oracle has no API for it; `o` opens its console). The request is kept by GGGH and shown under **YOUR REQUESTS** for the region,
+with who sent it (here, the web app, or the cloud's own console), its state and its history. A request sent from the web app's Regions or
+Quota request status pages shows here too, and the other way round.

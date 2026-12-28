@@ -425,6 +425,12 @@ type Backend interface {
 	CostsActuals(refresh bool) (*Recon, error)
 	Invoices(refresh bool) ([]CloudInvoices, error)
 	RegionAccess(refresh bool) (*RegionAccessResp, error)
+	// asking a cloud for more quota, and following the request (see quota.go)
+	QuotaRequests(provider string) (*QuotaReqs, error)
+	QuotaPreview(provider, region, key string, want int) (*QuotaPreview, error)
+	QuotaSend(provider, region, key string, want int, reason string) (*QuotaReq, error)
+	// where every region is (the Infrastructure Map; public)
+	Catalog() (*Catalog, error)
 }
 
 // APIError is a failed call, with the backend's own words and advice.

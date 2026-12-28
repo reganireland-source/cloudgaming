@@ -154,12 +154,12 @@ export const spotMetricOf = (s: Pick<GcpShape, 'gpuQuotaMetric' | 'spotQuotaMetr
  * dimensions and the console filter. GPU_FAMILY:X = GPUS-PER-GPU-FAMILY
  * with gpu_family=X.
  */
-export function quotaRequestOf(metric: string, region?: string): { quotaId: string; dims: string; consoleMetric: string } {
+export function quotaRequestOf(metric: string, region?: string): { quotaId: string; dims: string; dimensions: Record<string, string>; consoleMetric: string } {
   if (metric.startsWith('GPU_FAMILY:')) {
-    return { quotaId: 'GPUS-PER-GPU-FAMILY-per-project-region', dims: ` --dimensions=region=${region},gpu_family=${metric.slice(11)}`, consoleMetric: 'gpus_per_gpu_family' };
+    return { quotaId: 'GPUS-PER-GPU-FAMILY-per-project-region', dims: ` --dimensions=region=${region},gpu_family=${metric.slice(11)}`, dimensions: { region: region || '', gpu_family: metric.slice(11) }, consoleMetric: 'gpus_per_gpu_family' };
   }
-  if (metric === 'GPUS_ALL_REGIONS') return { quotaId: 'GPUS-ALL-REGIONS-per-project', dims: '', consoleMetric: 'gpus_all_regions' };
-  return { quotaId: `${metric.replace(/_/g, '-')}-per-project-region`, dims: ` --dimensions=region=${region}`, consoleMetric: metric.toLowerCase() };
+  if (metric === 'GPUS_ALL_REGIONS') return { quotaId: 'GPUS-ALL-REGIONS-per-project', dims: '', dimensions: {}, consoleMetric: 'gpus_all_regions' };
+  return { quotaId: `${metric.replace(/_/g, '-')}-per-project-region`, dims: ` --dimensions=region=${region}`, dimensions: { region: region || '' }, consoleMetric: metric.toLowerCase() };
 }
 
 /** "NVIDIA_L4_GPUS" / "PREEMPTIBLE_NVIDIA_RTX_PRO_6000_GPUS" / "GPU_FAMILY:NVIDIA_RTX_PRO_6000" → "L4" / "RTX PRO 6000". */

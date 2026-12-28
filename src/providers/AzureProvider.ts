@@ -62,7 +62,7 @@ import { CloudProvider, ProviderConfig, LaunchOptions, SnapshotInfo, RestoreOpti
 import { RegionData } from '../types';
 // Shared errors module FIRST (it loads every cloud's rule list), then ours.
 import { FriendlyCloudError } from './errors';
-import { isAzureNotFound, PORTAL, CREATE_SP_COMMAND } from './azure/errors';
+import { isAzureNotFound, PORTAL, CREATE_SP_COMMAND, azureAllows } from './azure/errors';
 import {
   AZURE_REGIONS,
   AZURE_SHAPES,
@@ -75,7 +75,7 @@ import {
   findShape,
   resourceGroupFor,
 } from './azure/catalog';
-import type { InventoryItem, BillingActuals, BillingDay, CloudInvoice, CloudInvoices } from './shared/types';
+import type { InventoryItem, BillingActuals, BillingDay, CloudInvoice, CloudInvoices, QuotaAsk, QuotaCall, QuotaPermission, QuotaSent } from './shared/types';
 import { buildSetupScript } from './shared/setupScript';
 import { env } from '../config/env';
 import zlib from 'zlib';
@@ -400,8 +400,15 @@ export class AzureProvider extends CloudProvider {
    * in azure/errors.ts can explain them.
    */
   private async armGet(path: string): Promise<any> {
+    return (await this.arm('GET', path)).body;
+  }
+
+  private async arm(method: 'GET' | 'PUT', path: string, send?: unknown): Promise<{ body: any; headers: Headers }> {
     const token = await this.credential.getToken(ARM_SCOPE);
-    const res = await fetch(`${ARM}${path}`, { headers: { Authorization: `Bearer ${token.token}` } });
+    const res = await fetch(`${ARM}${path}`, {
+      method, headers: { Authorization: `Bearer ${token.token}`, ...(send ? { 'Content-Type': 'application/json' } : {}) },
+      ...(send ? { body: JSON.stringify(send) } : {}),
+    });
     const body: any = await res.json().catch(() => ({}));
     if (!res.ok) {
       const err: any = new Error(body?.error?.message || `Azure returned HTTP ${res.status} for ${path}`);
@@ -409,7 +416,7 @@ export class AzureProvider extends CloudProvider {
       err.statusCode = res.status;
       throw err;
     }
-    return body;
+    return { body, headers: res.headers };
   }
 
   /**
@@ -1511,7 +1518,8 @@ export class AzureProvider extends CloudProvider {
           out.push({
             id: String(r.name || r.id || ''), quota: String(name.value || ''), quotaName: String(name.localizedValue || name.value || ''),
             requested: Number(v.properties?.limit?.value ?? v.limit?.value) || 0,
-            state, status: (r.properties?.message || st || 'in progress').toString(), created: r.properties?.requestSubmitTime,
+            // Azure's own message is only "Request failed."; the reason, when it gives one, is in the error.
+            state, status: String((state === 'denied' && (v.properties?.message || v.message || r.properties?.error?.message)) || r.properties?.message || st || 'in progress'), created: r.properties?.requestSubmitTime,
           });
         }
       }
@@ -1519,6 +1527,43 @@ export class AzureProvider extends CloudProvider {
     } catch {
       return null;
     }
+  }
+
+  /** The request that asks Azure for more (its Quota API has no field for a reason). */
+  quotaCall(ask: QuotaAsk): QuotaCall {
+    return {
+      api: `PUT ${ARM}${this.quotaPath(ask)}`,
+      body: { properties: { limit: { limitObjectType: 'LimitValue', value: ask.want }, name: { value: ask.key }, resourceType: ask.key === 'lowPriorityCores' ? 'lowPriority' : 'dedicated' } },
+    };
+  }
+
+  private quotaPath(ask: QuotaAsk): string {
+    return `/subscriptions/${this.subscriptionId}/providers/Microsoft.Compute/locations/${ask.region}/providers/Microsoft.Quota/quotas/${encodeURIComponent(ask.key)}?api-version=2023-02-01`;
+  }
+
+  /** Azure lists what this login may do; the quota must also exist in its Quota API (some only change by support ticket). */
+  async quotaPermission(ask: QuotaAsk): Promise<QuotaPermission> {
+    const action = 'Microsoft.Quota/quotas/write';
+    try {
+      if (!azureAllows(await this.getPermissions(), action)) {
+        return { can: false, why: 'Your saved Azure login may not ask for more quota. Give it the “Quota Request Operator” role (run this in Cloud Shell):',
+          fix: [`az role assignment create --assignee ${this.clientId} --role "Quota Request Operator" --scope /subscriptions/${this.subscriptionId}`] };
+      }
+      await this.armGet(this.quotaPath(ask));
+      return { can: true, why: 'Your saved Azure login may send this.' };
+    } catch (error: any) {
+      if (/MissingSubscriptionRegistration|not registered/i.test(`${error?.code} ${error?.message}`)) {
+        return { can: false, why: 'Azure’s quota service isn’t switched on for your subscription (free; takes a minute or two). Run this in Cloud Shell:', fix: ['az provider register --namespace Microsoft.Quota'] };
+      }
+      if (error?.statusCode === 404) return { can: false, why: 'Azure has no entry for this quota here, so it can only be raised with a support request (Help + support → Service and subscription limits).' };
+      return { can: null, why: `Couldn’t check with Azure first: ${error?.message || error}` };
+    }
+  }
+
+  async sendQuotaRequest(ask: QuotaAsk): Promise<QuotaSent> {
+    const { body, headers } = await this.arm('PUT', this.quotaPath(ask), this.quotaCall(ask).body);
+    const id = (headers.get('location') || '').match(/\/(?:quotaRequests|operationsStatus)\/([^/?]+)/i)?.[1] || null;
+    return { id, status: String(body?.properties?.provisioningState || 'sent to Azure') };
   }
 
   async getComputeUsage(location: string): Promise<Array<{ name: string; label: string; limit: number; current: number }>> {

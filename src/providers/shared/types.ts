@@ -231,3 +231,22 @@ export interface BillingItem {
   unit?: string | null;    // e.g. "hour", "gibibyte"
   category: 'compute' | 'gpu' | 'licence' | 'storage' | 'network' | 'other';
 }
+
+// ---------------------------------------------------------------------------
+// Quota increase requests (services/QuotaRequestService.ts)
+// ---------------------------------------------------------------------------
+/** One quota increase to ask a cloud for. */
+export interface QuotaAsk {
+  key: string;          // the quota key the Regions grid uses (metric / quota code / family)
+  region: string;       // '' = project-wide (Google "GPUs (all regions)")
+  want: number;         // the new total, not the extra
+  email: string;        // Google only
+  reason: string;       // Google only
+  existingId?: string;  // Google: the earlier request for this quota, which this one replaces
+}
+/** Exactly what is sent: shown to you before you confirm. */
+export interface QuotaCall { api: string; body: Record<string, unknown> }
+/** May the saved key send it? null = the cloud won't say in advance. */
+export interface QuotaPermission { can: boolean | null; why: string; fix?: string[] }
+/** The cloud's answer. id null = it gave none (the request is then found in its history). */
+export interface QuotaSent { id: string | null; status: string }

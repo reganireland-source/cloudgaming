@@ -13,6 +13,8 @@
  *   POST /api/regions/test-latency     estimated latency to one region
  *   GET  /api/regions/recommend        best region/machine for a game
  *   POST /api/regions/access/check     region access check with a live log (poll GET …/check/:id)
+ *   GET  /api/regions/quota-requests   every quota request on a cloud (sent by GGGH or not)
+ *   POST /api/regions/quota-requests[/preview]   ask a cloud for more quota / see what would be sent
  *   GET  /api/regions/qualities        streaming quality tiers + their costs
  *
  * Region data comes from the `region_data` table.
@@ -22,7 +24,8 @@
 import { Router, Request, Response } from 'express';
 import { query } from '../../config/database';
 import { RecommendationEngine } from '../../services/RecommendationEngine';
-import { getRegionAccess, startRegionCheck, readRegionCheck, getQuotaRequestHistory } from '../../services/RegionAccessService';
+import { getRegionAccess, startRegionCheck, readRegionCheck } from '../../services/RegionAccessService';
+import { listQuotaRequests, previewQuotaRequest, sendQuotaRequest, QuotaRequestError } from '../../services/QuotaRequestService';
 import { isProviderName } from '../../providers/registry';
 import { toFriendlyError } from '../../providers/errors';
 
@@ -80,18 +83,57 @@ router.get('/access', async (req: Request, res: Response) => {
  */
 /**
  * GET /api/regions/quota-requests?provider=gcp|aws|azure|oracle
- * Every quota increase request on that cloud, any outcome (open / approved /
- * partly granted / denied), for the Quota request status page. Read-only.
+ * Every quota increase request on that cloud, any outcome: the ones GGGH sent
+ * (from the web app or the TUI: with sender, reason and timeline) merged with
+ * what the cloud itself lists. Opening it also brings GGGH's open ones up to date.
  */
 router.get('/quota-requests', async (req: Request, res: Response) => {
   const provider = String(req.query.provider || '');
   if (!isProviderName(provider)) return res.status(400).json({ error: 'Pick a cloud: gcp, aws, azure or oracle.' });
   try {
     res.set('Cache-Control', 'no-store');
-    res.json(await getQuotaRequestHistory(req.userId!, provider));
+    res.json(await listQuotaRequests(req.userId!, provider));
   } catch (error) {
     console.error('Quota requests error:', error);
     res.status(500).json({ error: toFriendlyError(error, provider).title });
+  }
+});
+
+/** The errors a quota request may end in, as the API's answer. */
+function quotaFailure(res: Response, provider: string, error: unknown, what: string) {
+  if (error instanceof QuotaRequestError) return res.status(error.status).json({ error: error.message, ...error.extra });
+  console.error(`Quota request ${what} error:`, error);
+  return res.status(500).json({ error: toFriendlyError(error, provider).title });
+}
+
+/**
+ * POST /api/regions/quota-requests/preview { provider, region, key, want? }
+ * What would be sent (exactly), whether the saved key may send it, and a
+ * suggested amount. Changes nothing.
+ */
+router.post('/quota-requests/preview', async (req: Request, res: Response) => {
+  const { provider, region, key, want } = req.body || {};
+  if (!isProviderName(provider)) return res.status(400).json({ error: 'Pick a cloud: gcp, aws or azure.' });
+  try {
+    res.set('Cache-Control', 'no-store');
+    res.json(await previewQuotaRequest(req.userId!, provider, { region, key, want }));
+  } catch (error) {
+    quotaFailure(res, provider, error, 'preview');
+  }
+});
+
+/**
+ * POST /api/regions/quota-requests { provider, region, key, want, reason?, from?: 'web'|'tui' }
+ * Asks the cloud for more quota with the saved key (want = the new total) and
+ * keeps the request so both apps can track it. One waiting request per quota.
+ */
+router.post('/quota-requests', async (req: Request, res: Response) => {
+  const { provider, region, key, want, reason, from } = req.body || {};
+  if (!isProviderName(provider)) return res.status(400).json({ error: 'Pick a cloud: gcp, aws or azure.' });
+  try {
+    res.status(201).json(await sendQuotaRequest(req.userId!, provider, { region, key, want, reason, from }));
+  } catch (error) {
+    quotaFailure(res, provider, error, 'send');
   }
 });
 
