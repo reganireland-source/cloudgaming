@@ -325,12 +325,22 @@ func (m *model) copyStreamCommand(s *Machine) {
 // localHost: where Moonlight finds a local PC (its address on your network).
 func localHost(p *LocalMachine) string { return p.LanIP }
 
+// localAddr: where this Mac should reach one of your PCs: its home-network address, or (key A, when you are away) its internet address.
+func (m *model) localAddr(p *LocalMachine) string {
+	if m.cfg.Away {
+		if ip, _ := p.Status["publicIp"].(string); ip != "" {
+			return ip
+		}
+	}
+	return localHost(p)
+}
+
 func (m *model) localReady(p *LocalMachine) bool {
 	if !p.Online && p.Mac == "" {
 		m.setNotice(p.Name+" is offline: the GGGH agent on it isn't reporting (and there is no MAC address to wake it).", true)
 		return false
 	}
-	if localHost(p) == "" {
+	if m.localAddr(p) == "" {
 		m.setNotice(p.Name+" has no network address yet.", true)
 		return false
 	}
@@ -353,7 +363,7 @@ func (m *model) startLocalStream(p *LocalMachine) tea.Cmd {
 	if base := m.clientBase(); base == nil && !m.demo {
 		return m.installClient()
 	}
-	m.ml = newMLPanelFor(m, p.Name, localHost(p), "high", false, p, p.StreamHost)
+	m.ml = newMLPanelFor(m, p.Name, m.localAddr(p), "high", false, p, p.StreamHost)
 	return nil
 }
 
@@ -365,7 +375,7 @@ func (m *model) copyLocalStreamCommand(p *LocalMachine) {
 		m.copyNightjarCommand(p.Name)
 		return
 	}
-	pn := newMLPanelFor(m, p.Name, localHost(p), "high", false, p, p.StreamHost)
+	pn := newMLPanelFor(m, p.Name, m.localAddr(p), "high", false, p, p.StreamHost)
 	copyText(pn.command())
 	m.setNotice("Stream command copied ("+pn.app()+", "+pn.settings().summary()+", "+pn.mode+"). Paste it in a terminal.", false)
 }

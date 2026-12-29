@@ -13,6 +13,7 @@ type config struct {
 	Token     string  `json:"token"`
 	Moonlight mlPrefs `json:"moonlight"`
 	Client    string  `json:"client,omitempty"` // the app you play on: "moonlight" (default) or "nightjar"
+	Away      bool    `json:"away,omitempty"`   // reach your own PCs at their internet address (when you are not on their network)
 	Host      string  `json:"host,omitempty"`   // the software you prefer on NEW machines: "sunshine" (default) or "rubylight"
 }
 

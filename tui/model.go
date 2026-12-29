@@ -885,6 +885,8 @@ func (m *model) onKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, m.toggleClient()
 	case "W":
 		return m, m.toggleHost()
+	case "A":
+		return m, m.toggleAway()
 	case "n":
 		return m, m.openWizard()
 	case "P":
@@ -1027,7 +1029,7 @@ func (m *model) machinesKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 				if m.usingNightjar() {
 					return m, m.pairLocalNightjar(lp)
 				}
-				return m, m.pairLocal(lp.Name, localHost(lp))
+				return m, m.pairLocal(lp.Name, m.localAddr(lp))
 			}
 			return m, nil
 		case "o":

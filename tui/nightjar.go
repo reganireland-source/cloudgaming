@@ -191,6 +191,18 @@ func (m *model) toggleHost() tea.Cmd {
 	return m.saveChoice(map[string]any{"host": next})
 }
 
+// toggleAway: "A": reach your own PCs at their internet address (you are away from home) or their home-network one.
+func (m *model) toggleAway() tea.Cmd {
+	m.cfg.Away = !m.cfg.Away
+	_ = saveConfig(m.cfg)
+	if m.cfg.Away {
+		m.setNotice("Away: your PCs are reached at their internet address (Moonlight commands, pairing, the launcher). In Nightjar, add each PC at that address too.", false)
+	} else {
+		m.setNotice("Home: your PCs are reached at their home-network address.", false)
+	}
+	return nil
+}
+
 func (m *model) saveChoice(choice map[string]any) tea.Cmd {
 	be := m.be
 	return func() tea.Msg {
@@ -430,7 +442,7 @@ func (m *model) pairCloud(s *Machine) tea.Cmd {
 // pairLocalNightjar: "p" on one of your own PCs: the PC's agent enters the PIN into its streaming host.
 func (m *model) pairLocalNightjar(p *LocalMachine) tea.Cmd {
 	id, name := p.ID, p.Name
-	return m.askNightjarPin(localHost(p), func(m *model, pin string) tea.Cmd {
+	return m.askNightjarPin(m.localAddr(p), func(m *model, pin string) tea.Cmd {
 		m.setNotice("Entering the PIN on "+name+"… (up to 3 minutes). Start pairing in Nightjar now if you haven't.", false)
 		be := m.be
 		return func() tea.Msg {
