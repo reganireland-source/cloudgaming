@@ -95,3 +95,37 @@ func TestMoonlightStaysTheDefaultForPairing(t *testing.T) {
 		t.Fatalf("without a choice, p still offers Moonlight's command: %+v", h.m.prompt)
 	}
 }
+
+func TestHostIsASeparateChoiceKeptOnTheAccount(t *testing.T) {
+	h := nightjarHarness(t)
+	if normHost(h.m.cfg.Host) != hostSunshine {
+		t.Fatal("Sunshine is the default")
+	}
+	h.key("W")
+	h.poll()
+	if normHost(h.m.cfg.Host) != hostRubylight {
+		t.Fatal("W should switch new machines to Rubylight")
+	}
+	be := h.m.be.(*DemoBackend)
+	if be.host != hostRubylight {
+		t.Fatalf("the choice should be saved on the account, got %q", be.host)
+	}
+	if h.m.usingNightjar() {
+		t.Fatal("choosing the host must not change the app you play on")
+	}
+	if !strings.Contains(h.m.notice, "Rubylight") {
+		t.Fatalf("the notice should say what is now selected: %q", h.m.notice)
+	}
+	// every pairing can be chosen: Rubylight with Moonlight is allowed, with its limit stated
+	if n := h.m.pairingNote(); !strings.Contains(n, "can't pair") {
+		t.Fatalf("Rubylight + Moonlight should say a cloud machine can't pair: %q", n)
+	}
+	h.key("N")
+	if n := h.m.pairingNote(); !strings.Contains(n, "built for") {
+		t.Fatalf("Rubylight + Nightjar should be the recommended pairing: %q", n)
+	}
+	h.key("W")
+	if normHost(h.m.cfg.Host) != hostSunshine {
+		t.Fatal("W again should go back to Sunshine")
+	}
+}

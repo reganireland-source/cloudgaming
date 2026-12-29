@@ -20,7 +20,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiFetch, type ApiError } from '@/lib/auth';
 import { SCREENS, detectScreen, detectAllScreens, canListScreens, fitResolution, type AttachedScreen } from '@/lib/screens';
 import LocalDiagnose from '@/components/LocalDiagnose';
-import { StreamClientPicker, NightjarPair, NightjarLaunch, useStreamClient } from '@/components/StreamClient';
+import { StreamClientPicker, NightjarPair, NightjarLaunch, useStreamClient, useStreamSettings } from '@/components/StreamClient';
 import { CLIENT_LABEL, HOST_LABEL, type StreamHost } from '@/lib/streamClient';
 import { sshAlias, sshSetupCommand } from '@/lib/sshHelper';
 import {
@@ -560,7 +560,9 @@ export default function LocalMachines() {
   const [saving, setSaving] = useState(false);
   const [formErr, setFormErr] = useState<string | null>(null);
   const [pcOs, setPcOs] = useState<PcOs>('windows');
-  const [streamHost, setStreamHost] = useState<StreamHost>('sunshine');
+  const { host: defaultHost } = useStreamSettings(); // the software chosen under Stream settings pre-fills the form
+  const [streamHost, setStreamHost] = useState<StreamHost>(defaultHost);
+  useEffect(() => setStreamHost(defaultHost), [defaultHost]);
   const [replaceHost, setReplaceHost] = useState(false);
   const [created, setCreated] = useState<{ id: string; name: string; os: PcOs; installCommand: string } | null>(null);
 

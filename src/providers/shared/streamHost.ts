@@ -30,6 +30,30 @@ export const asStreamHost = (v: unknown): StreamHost => (v === 'rubylight' ? 'ru
 export const asStreamClient = (v: unknown): StreamClient => (v === 'nightjar' ? 'nightjar' : 'moonlight');
 
 /**
+ * How well each host and client work together, and where (what was actually tried: docs/stream-hosts.md).
+ *   recommended  the pairing to use
+ *   works        expected to work; Sunshine with Moonlight is what GGGH has always done
+ *   limited      works only in some places: read the note
+ * "cloud" and "local" say whether it applies to a cloud machine / to your own PC.
+ */
+export type ComboStatus = 'recommended' | 'works' | 'limited';
+export interface StreamCombo { host: StreamHost; client: StreamClient; status: ComboStatus; cloud: boolean; local: boolean; note: string }
+
+export const COMBOS: StreamCombo[] = [
+  { host: 'sunshine', client: 'moonlight', status: 'works', cloud: true, local: true,
+    note: 'The standard setup: everything in GGGH works, including the browser player and stream stats.' },
+  { host: 'sunshine', client: 'nightjar', status: 'works', cloud: true, local: true,
+    note: 'Nightjar works with Sunshine. Pairing is in the app (it shows a PIN you give GGGH). Not yet tried here with a real stream.' },
+  { host: 'rubylight', client: 'nightjar', status: 'recommended', cloud: true, local: true,
+    note: 'The pairing Rubylight is built for, and the only one that pairs over the internet. On a cloud machine this is a preview: it starts and answers, but a real stream is not yet tried, the browser player is not set up for it and it shows no stream stats.' },
+  { host: 'rubylight', client: 'moonlight', status: 'limited', cloud: false, local: true,
+    note: 'Rubylight pairs Moonlight only from the PC\'s own network, so a cloud machine cannot be paired this way. On your own PC it works when you pair from the same network.' },
+];
+
+export const comboFor = (host: StreamHost, client: StreamClient): StreamCombo =>
+  COMBOS.find((c) => c.host === host && c.client === client) as StreamCombo;
+
+/**
  * Rubylight is pinned to one release, like the NVIDIA driver: GGGH installs exactly this file, and refuses it if
  * its SHA-256 differs (the Windows installer also checks the publisher's signature). The hashes are from the
  * release's own SHA256SUMS / SHA256SUMS-linux files and GitHub's asset digests. To move to a new release,

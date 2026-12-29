@@ -13,6 +13,7 @@ type config struct {
 	Token     string  `json:"token"`
 	Moonlight mlPrefs `json:"moonlight"`
 	Client    string  `json:"client,omitempty"` // the app you play on: "moonlight" (default) or "nightjar"
+	Host      string  `json:"host,omitempty"`   // the software you prefer on NEW machines: "sunshine" (default) or "rubylight"
 }
 
 // mlPrefs: what the Moonlight launcher remembers (the web app keeps the screen in the browser).

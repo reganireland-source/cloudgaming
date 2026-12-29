@@ -18,6 +18,7 @@ type DemoBackend struct {
 	localMode string // the demo PC's saved default: mirror or headless
 	quota     []QuotaReq
 	client    string // the app the demo account plays on
+	host      string // the software the demo account prefers on new machines
 }
 
 type demoMachine struct {

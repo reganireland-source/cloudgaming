@@ -198,6 +198,7 @@ type LaunchReq struct {
 	AutoShelveDays  *int           `json:"autoShelveDays"`
 	Nickname        string         `json:"nickname,omitempty"`
 	Addons          []AddonRequest `json:"addons"`
+	StreamHost      string         `json:"streamHost,omitempty"` // "rubylight" = preview (Google Cloud only); empty = Sunshine
 }
 
 type AddonRequest struct {
@@ -427,7 +428,7 @@ type Backend interface {
 	RegionAccess(refresh bool) (*RegionAccessResp, error)
 	// asking a cloud for more quota, and following the request (see quota.go)
 	StreamSettings() (*StreamSettings, error)
-	SetStreamClient(client string) (*StreamSettings, error)
+	SetStreamChoice(choice map[string]any) (*StreamSettings, error)
 	QuotaRequests(provider string) (*QuotaReqs, error)
 	QuotaPreview(provider, region, key string, want int) (*QuotaPreview, error)
 	QuotaSend(provider, region, key string, want int, reason string) (*QuotaReq, error)

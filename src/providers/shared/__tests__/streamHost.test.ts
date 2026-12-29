@@ -69,3 +69,21 @@ describe('the agent scripts', () => {
     expect(INSTALL_SH).toContain('STREAM_HOST=rubylight');
   });
 });
+
+import { COMBOS, comboFor, STREAM_HOSTS, STREAM_CLIENTS } from '../streamHost';
+
+describe('the host and client pairings', () => {
+  it('describes every pairing exactly once', () => {
+    for (const h of STREAM_HOSTS) for (const c of STREAM_CLIENTS) {
+      expect(COMBOS.filter((x) => x.host === h && x.client === c)).toHaveLength(1);
+      expect(comboFor(h, c).note.length).toBeGreaterThan(20);
+    }
+    expect(COMBOS).toHaveLength(STREAM_HOSTS.length * STREAM_CLIENTS.length);
+  });
+
+  it('keeps the standard pairing as it was, and says Rubylight with Moonlight cannot be used on a cloud machine', () => {
+    expect(comboFor('sunshine', 'moonlight')).toMatchObject({ status: 'works', cloud: true, local: true });
+    expect(comboFor('rubylight', 'nightjar')).toMatchObject({ status: 'recommended', cloud: true });
+    expect(comboFor('rubylight', 'moonlight')).toMatchObject({ status: 'limited', cloud: false, local: true });
+  });
+});

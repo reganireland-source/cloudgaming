@@ -25,6 +25,7 @@ import FriendlyErrorCard from './FriendlyErrorCard';
 import ThemedSelect from './ThemedSelect';
 import { defaultNickname, NICKNAME_RE } from '@/lib/nickname';
 import { PurposePicker, type Purpose, type Intensity } from './PurposePicker';
+import { useStreamSettings } from './StreamClient';
 import { AddonPicker, addonsBody, type AddonCatalog, type AddonChoice } from './AddonPicker';
 import { byDistance, useMyPlace } from '@/lib/myPlace';
 import { ACCESS_STYLE, RUN_MODES, fetchRegionAccess, indexAccess, statusFor, type RegionAccess, type RunMode } from '@/lib/regionAccess';
@@ -71,7 +72,9 @@ export default function LaunchMachineModal({ onClose, onLaunched, preset }: { on
   const [spot, setSpot] = useState(false);
   const [bigScreen, setBigScreen] = useState(false); // EXPERIMENTAL GRID driver
   const [addons, setAddons] = useState<AddonChoice>({});
-  const [rubylight, setRubylight] = useState(false); // PREVIEW: Rubylight instead of Sunshine (Google Cloud only)
+  const { host: defaultHost } = useStreamSettings(); // the software chosen under Stream settings pre-fills this
+  const [rubylight, setRubylight] = useState(defaultHost === 'rubylight'); // PREVIEW: Rubylight instead of Sunshine (Google Cloud only)
+  useEffect(() => setRubylight(defaultHost === 'rubylight'), [defaultHost]);
   // "What is this machine for?": sets size requirements, disk and add-ons; all stay editable.
   const [purposeId, setPurposeId] = useState('');
   const [intensity, setIntensity] = useState<Intensity>('standard');

@@ -18,10 +18,21 @@ export type ClientOS = 'macos' | 'linux' | 'windows';
 export const CLIENT_LABEL: Record<StreamClient, string> = { moonlight: 'Moonlight', nightjar: 'Nightjar' };
 export const HOST_LABEL: Record<StreamHost, string> = { sunshine: 'Sunshine', rubylight: 'Rubylight' };
 
-export interface StreamSettings { client: StreamClient; rubylight: { version: string } }
+export interface StreamCombo { host: StreamHost; client: StreamClient; status: 'recommended' | 'works' | 'limited'; cloud: boolean; local: boolean; note: string }
+export interface StreamSettings {
+  client: StreamClient;
+  /** The software you prefer on a NEW machine or PC (it only pre-fills the add-PC and launch forms). */
+  host?: StreamHost;
+  combos?: StreamCombo[];
+  /** How well your current host and app work together, and where. */
+  current?: StreamCombo;
+  rubylight: { version: string };
+}
 
 export const getStreamSettings = () => apiFetch<StreamSettings>('/stream-settings');
-export const setStreamClient = (client: StreamClient) => apiFetch<StreamSettings>('/stream-settings', { method: 'PUT', body: { client } });
+export const setStreamChoice = (choice: { client?: StreamClient; host?: StreamHost }) =>
+  apiFetch<StreamSettings>('/stream-settings', { method: 'PUT', body: choice });
+export const setStreamClient = (client: StreamClient) => setStreamChoice({ client });
 
 /** Single-quote for sh. */
 const sq = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`;

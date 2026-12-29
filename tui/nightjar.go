@@ -27,16 +27,29 @@ import (
 const (
 	clientMoonlight = "moonlight"
 	clientNightjar  = "nightjar"
+	hostSunshine    = "sunshine"
+	hostRubylight   = "rubylight"
 )
 
 // StreamSettings is what GGGH keeps for the account: which app you play on.
 type StreamSettings struct {
+	Client  string       `json:"client"`
+	Host    string       `json:"host"`
+	Current *streamCombo `json:"current"`
+}
+
+// streamCombo: how well a host and an app work together (the backend's wording).
+type streamCombo struct {
+	Host   string `json:"host"`
 	Client string `json:"client"`
+	Status string `json:"status"`
+	Note   string `json:"note"`
 }
 
 type clientMsg struct {
-	client string
-	err    error
+	client, host string
+	note         string // how well this host and app work together, from GGGH
+	err          error
 }
 
 func (h *HTTPBackend) StreamSettings() (*StreamSettings, error) {
@@ -45,23 +58,28 @@ func (h *HTTPBackend) StreamSettings() (*StreamSettings, error) {
 	return &out, err
 }
 
-func (h *HTTPBackend) SetStreamClient(client string) (*StreamSettings, error) {
+func (h *HTTPBackend) SetStreamChoice(choice map[string]any) (*StreamSettings, error) {
 	var out StreamSettings
-	err := h.call("PUT", "/stream-settings", map[string]any{"client": client}, &out)
+	err := h.call("PUT", "/stream-settings", choice, &out)
 	return &out, err
 }
 
 func (d *DemoBackend) StreamSettings() (*StreamSettings, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return &StreamSettings{Client: normClient(d.client)}, nil
+	return &StreamSettings{Client: normClient(d.client), Host: normHost(d.host)}, nil
 }
 
-func (d *DemoBackend) SetStreamClient(client string) (*StreamSettings, error) {
+func (d *DemoBackend) SetStreamChoice(choice map[string]any) (*StreamSettings, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.client = normClient(client)
-	return &StreamSettings{Client: d.client}, nil
+	if c, ok := choice["client"].(string); ok {
+		d.client = normClient(c)
+	}
+	if h, ok := choice["host"].(string); ok {
+		d.host = normHost(h)
+	}
+	return &StreamSettings{Client: normClient(d.client), Host: normHost(d.host)}, nil
 }
 
 // normClient: anything but "nightjar" means Moonlight (an older backend has no setting).
@@ -70,6 +88,21 @@ func normClient(c string) string {
 		return clientNightjar
 	}
 	return clientMoonlight
+}
+
+// normHost: anything but "rubylight" means Sunshine.
+func normHost(h string) string {
+	if h == hostRubylight {
+		return hostRubylight
+	}
+	return hostSunshine
+}
+
+func hostName(h string) string {
+	if h == hostRubylight {
+		return "Rubylight"
+	}
+	return "Sunshine"
 }
 
 func (m *model) usingNightjar() bool { return normClient(m.cfg.Client) == clientNightjar }
@@ -89,19 +122,48 @@ func (m *model) cmdClient() tea.Cmd {
 		if err != nil {
 			return clientMsg{err: err}
 		}
-		return clientMsg{client: s.Client}
+		return clientMsg{client: s.Client, host: s.Host, note: comboNote(s.Current)}
 	}
+}
+
+func comboNote(c *streamCombo) string {
+	if c == nil {
+		return ""
+	}
+	return c.Note
 }
 
 func (m *model) onClient(msg clientMsg) tea.Cmd {
 	if msg.err != nil { // an older backend has no such setting: keep what is saved here
 		return nil
 	}
+	changed := false
 	if c := normClient(msg.client); c != normClient(m.cfg.Client) {
-		m.cfg.Client = c
+		m.cfg.Client, changed = c, true
+	}
+	if msg.host != "" { // an older backend sends no host: keep what is saved here
+		if h := normHost(msg.host); h != normHost(m.cfg.Host) {
+			m.cfg.Host, changed = h, true
+		}
+	}
+	if changed {
 		_ = saveConfig(m.cfg)
 	}
 	return nil
+}
+
+// pairingNote is the one line shown after a choice: the pairing now selected and what to expect from it.
+func (m *model) pairingNote() string {
+	host, client := normHost(m.cfg.Host), normClient(m.cfg.Client)
+	line := hostName(host) + " + " + clientName(client)
+	switch {
+	case host == hostRubylight && client == clientMoonlight:
+		return line + ": works on your own PCs from the same network; a cloud machine can't pair this way. (N: Nightjar)"
+	case host == hostRubylight:
+		return line + ": the pairing Rubylight is built for. Cloud Rubylight is a Google-only preview."
+	default:
+		return line + "."
+	}
 }
 
 // toggleClient: "N" switches between Moonlight and Nightjar, here and on your GGGH account.
@@ -112,11 +174,30 @@ func (m *model) toggleClient() tea.Cmd {
 	}
 	m.cfg.Client = next
 	_ = saveConfig(m.cfg)
-	m.setNotice("You play on "+clientName(next)+" now. (N switches back.)", false)
+	m.setNotice("You play on "+clientName(next)+". "+m.pairingNote(), false)
+	return m.saveChoice(map[string]any{"client": next})
+}
+
+// toggleHost: "W" switches the software chosen for NEW machines and PCs (Sunshine or Rubylight). Machines that exist keep theirs.
+func (m *model) toggleHost() tea.Cmd {
+	next := hostRubylight
+	if normHost(m.cfg.Host) == hostRubylight {
+		next = hostSunshine
+	}
+	m.cfg.Host = next
+	_ = saveConfig(m.cfg)
+	m.setNotice("New machines use "+hostName(next)+". "+m.pairingNote(), false)
+	return m.saveChoice(map[string]any{"host": next})
+}
+
+func (m *model) saveChoice(choice map[string]any) tea.Cmd {
 	be := m.be
 	return func() tea.Msg {
-		_, err := be.SetStreamClient(next)
-		return clientMsg{client: next, err: err}
+		s, err := be.SetStreamChoice(choice)
+		if err != nil {
+			return clientMsg{err: err}
+		}
+		return clientMsg{client: s.Client, host: s.Host, note: comboNote(s.Current)}
 	}
 }
 

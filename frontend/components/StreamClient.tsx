@@ -2,64 +2,95 @@
 /**
  * components/StreamClient.tsx: THE "WHICH APP DO YOU PLAY ON" CHOICE, AND NIGHTJAR'S PAIR AND LAUNCH STEPS
  *
- *   useStreamClient()      your saved choice (Moonlight until you pick Nightjar), shared by every card
- *   <StreamClientPicker/>  the two-way switch, with the install command for this computer
+ *   useStreamSettings()   your saved choices: the software on the machine (default Sunshine) and the app you play on (default Moonlight)
+ *   useStreamClient()     just the app you play on, shared by every card
+ *   <StreamClientPicker/> Stream settings: both choices, any pairing, what to expect, and the install command
  *   <NightjarPair/>        Nightjar shows the PIN, you type it here, GGGH enters it on the machine's streaming host
  *   <NightjarLaunch/>      `nightjar --host <name> --app <app>`
  */
 
 import { useCallback, useEffect, useState } from 'react';
 import {
-  CLIENT_LABEL, getStreamSettings, installCommand, isPin, nightjarLaunch, setStreamClient, type ClientOS, type StreamClient,
+  CLIENT_LABEL, HOST_LABEL, getStreamSettings, installCommand, isPin, nightjarLaunch, setStreamChoice, type ClientOS, type StreamClient, type StreamHost, type StreamSettings,
 } from '@/lib/streamClient';
 
-let shared: StreamClient | null = null;
-const listeners = new Set<(c: StreamClient) => void>();
+// One copy of the settings for the whole page: every card, form and picker reads and changes the same one.
+let shared: StreamSettings | null = null;
+const listeners = new Set<(s: StreamSettings) => void>();
+const publish = (s: StreamSettings) => { shared = s; listeners.forEach((l) => l(s)); };
+const FALLBACK: StreamSettings = { client: 'moonlight', host: 'sunshine', rubylight: { version: '' } }; // an older backend has no setting: the standard pair
 
-export function useStreamClient(): { client: StreamClient; ready: boolean; choose: (c: StreamClient) => Promise<void>; error: string | null } {
-  const [client, setClient] = useState<StreamClient>(shared || 'moonlight');
+export function useStreamSettings() {
+  const [settings, setSettings] = useState<StreamSettings>(shared || FALLBACK);
   const [ready, setReady] = useState(shared !== null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    const on = (c: StreamClient) => setClient(c);
-    listeners.add(on);
-    if (shared === null) {
-      getStreamSettings().then((s) => { shared = s.client; setClient(s.client); setReady(true); listeners.forEach((l) => l(s.client)); })
-        .catch(() => setReady(true));   // an older backend has no setting yet: Moonlight
-    }
-    return () => { listeners.delete(on); };
+    listeners.add(setSettings);
+    if (shared === null) getStreamSettings().then((s) => { publish(s); setReady(true); }).catch(() => setReady(true));
+    return () => { listeners.delete(setSettings); };
   }, []);
-  const choose = useCallback(async (c: StreamClient) => {
+  const choose = useCallback(async (choice: { client?: StreamClient; host?: StreamHost }) => {
     setError(null);
-    const before = shared || 'moonlight';
-    shared = c; listeners.forEach((l) => l(c));
-    try { await setStreamClient(c); } catch (e) {
-      shared = before; listeners.forEach((l) => l(before));
+    const before = shared || FALLBACK;
+    publish({ ...before, ...choice, current: undefined }); // show the change at once; the server's answer follows
+    try { publish(await setStreamChoice(choice)); } catch (e) {
+      publish(before);
       setError(e instanceof Error ? e.message : 'Could not save that choice');
     }
   }, []);
-  return { client, ready, choose, error };
+  return {
+    client: settings.client, host: settings.host || 'sunshine', current: settings.current, combos: settings.combos,
+    ready, error, chooseClient: (c: StreamClient) => choose({ client: c }), chooseHost: (h: StreamHost) => choose({ host: h }),
+  };
 }
 
+/** Just the app you play on (what most cards need). */
+export function useStreamClient(): { client: StreamClient; ready: boolean; choose: (c: StreamClient) => Promise<void>; error: string | null } {
+  const { client, ready, error, chooseClient } = useStreamSettings();
+  return { client, ready, choose: chooseClient, error };
+}
+
+const STATUS_STYLE: Record<string, string> = { recommended: 'text-neon-lime', works: 'text-slate-400', limited: 'text-neon-amber' };
+const STATUS_WORD: Record<string, string> = { recommended: 'recommended pairing', works: 'works', limited: 'limited' };
+
+/** Stream settings: the software on the machine (host) and the app you play on (client), any pairing, with what to expect. */
 export function StreamClientPicker({ os }: { os: ClientOS }) {
-  const { client, choose, error } = useStreamClient();
-  return (
-    <div className="rounded border border-white/10 px-3 py-2 text-xs space-y-1.5" aria-label="The app you play on">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="label">You play on</span>
-        <div className="flex gap-1" role="radiogroup" aria-label="The app you play on">
-          {(['moonlight', 'nightjar'] as StreamClient[]).map((c) => (
-            <button key={c} type="button" role="radio" aria-checked={client === c} onClick={() => choose(c)}
-              className={`px-3 py-1 rounded border ${client === c ? 'border-neon-cyan text-neon-cyan' : 'border-white/10 text-slate-400 hover:text-slate-200'}`}>{CLIENT_LABEL[c]}</button>
-          ))}
-        </div>
-        <span className="text-slate-500">
-          {client === 'nightjar'
-            ? 'Works with Sunshine and Rubylight. You pair inside the app and set the quality there.'
-            : 'The classic app. GGGH builds the full stream command for you.'}
-        </span>
+  const { client, host, current, combos, error, chooseClient, chooseHost } = useStreamSettings();
+  const choice = <T extends string>(label: string, value: T, options: T[], names: Record<T, string>, onPick: (v: T) => void) => (
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="label w-32">{label}</span>
+      <div className="flex gap-1" role="radiogroup" aria-label={label}>
+        {options.map((o) => (
+          <button key={o} type="button" role="radio" aria-checked={value === o} onClick={() => onPick(o)}
+            className={`px-3 py-1 rounded border ${value === o ? 'border-neon-cyan text-neon-cyan' : 'border-white/10 text-slate-400 hover:text-slate-200'}`}>{names[o]}</button>
+        ))}
       </div>
-      <p className="text-slate-500">Install on this computer: <code className="font-mono text-slate-300 break-all">{installCommand(client, os)}</code></p>
+    </div>
+  );
+  return (
+    <div className="rounded border border-white/10 px-3 py-2 text-xs space-y-1.5" aria-label="Stream settings">
+      <p className="label">Stream settings</p>
+      {choice('Streaming software', host, ['sunshine', 'rubylight'] as StreamHost[], HOST_LABEL, chooseHost)}
+      <p className="text-slate-500 pl-0 sm:pl-[8.5rem]">For machines and PCs you add or launch from now on (each one keeps the software it was set up with). You can still pick per machine.</p>
+      {choice('You play on', client, ['moonlight', 'nightjar'] as StreamClient[], CLIENT_LABEL, chooseClient)}
+      {current && (
+        <p className="pl-0 sm:pl-[8.5rem]">
+          <span className={STATUS_STYLE[current.status]}>{HOST_LABEL[current.host]} + {CLIENT_LABEL[current.client]}: {STATUS_WORD[current.status]}.</span>{' '}
+          <span className="text-slate-500">{current.note}</span>
+        </p>
+      )}
+      {combos && (
+        <details className="pl-0 sm:pl-[8.5rem] text-slate-500">
+          <summary className="cursor-pointer">All four pairings</summary>
+          <ul className="mt-1 space-y-1">
+            {combos.map((c) => (
+              <li key={`${c.host}-${c.client}`}><span className={STATUS_STYLE[c.status]}>{HOST_LABEL[c.host]} + {CLIENT_LABEL[c.client]}</span>{' '}
+                ({c.cloud ? 'cloud' : 'no cloud'}, {c.local ? 'your PCs' : 'not your PCs'}): {c.note}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+      <p className="text-slate-500">Install {CLIENT_LABEL[client]} on this computer: <code className="font-mono text-slate-300 break-all">{installCommand(client, os)}</code></p>
       {error && <p role="alert" className="text-neon-amber">⚠ {error}</p>}
     </div>
   );

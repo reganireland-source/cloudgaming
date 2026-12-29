@@ -492,6 +492,9 @@ func (w *wizard) request() LaunchReq {
 func (w *wizard) launch(m *model) tea.Cmd {
 	w.launching = true
 	req := w.request()
+	if m.cfg.Host == hostRubylight && req.Provider == "gcp" { // the software chosen with W; Rubylight cloud machines are Google-only for now
+		req.StreamHost = hostRubylight
+	}
 	be := m.be
 	return func() tea.Msg {
 		mid, oid, err := be.Launch(req)

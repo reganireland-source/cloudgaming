@@ -881,6 +881,8 @@ func (m *model) onKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "N":
 		return m, m.toggleClient()
+	case "W":
+		return m, m.toggleHost()
 	case "n":
 		return m, m.openWizard()
 	case "P":
