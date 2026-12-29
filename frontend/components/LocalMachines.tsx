@@ -369,6 +369,10 @@ function SettingsPanel({ m, onChanged, busy, newToken, askToken, askRemove, runS
   const [mac, setMac] = useState(m.mac || '');
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [rlCmd, setRlCmd] = useState<string | null>(null);
+  const [rlReplace, setRlReplace] = useState(false);
+  const [rlBusy, setRlBusy] = useState(false);
+  const [rlErr, setRlErr] = useState<string | null>(null);
   const [script, setScript] = useState('');
   const dirty = name !== m.name || ip !== (m.lanIp || '') || mac !== (m.mac || '');
   const save = async () => {
@@ -419,6 +423,25 @@ function SettingsPanel({ m, onChanged, busy, newToken, askToken, askRemove, runS
         <p className="text-slate-400">On the PC (Windows 11), right-click Start → Terminal (Admin), paste the command and press Enter. It installs Sunshine if needed, sets Sunshine’s login (only the PC keeps it), turns on Wake-on-LAN and starts the agent.</p>
         {newToken ? <CopyBox text={newToken} /> : <p className="text-slate-500">The command is shown once, when the PC is added. Lost it? <button type="button" className="text-neon-cyan hover:underline" onClick={askToken}>Make a new one</button> (the old one stops working).</p>}
       </div>
+
+      {m.status?.platform !== 'macos' && (
+        <div className="space-y-2 border-t border-white/5 pt-3">
+          <p className="label">Streaming software on this PC</p>
+          <p className="text-slate-400">This PC streams with <strong>{HOST_LABEL[m.streamHost || 'sunshine']}</strong>. {m.streamHost === 'rubylight' ? 'Rubylight is installed.' : 'To try Rubylight (a Sunshine-compatible host that pairs with Nightjar), make an install command and run it on the PC.'} Rubylight is installed on the PC itself, so GGGH can't do it for you: run the command there once.</p>
+          {m.streamHost !== 'rubylight' && m.status?.platform !== 'linux' && (
+            <label className="flex items-start gap-2 text-slate-400"><input type="checkbox" className="mt-0.5" checked={rlReplace} onChange={(e) => setRlReplace(e.target.checked)} /><span>Replace Sunshine if it is installed on that PC (Rubylight keeps its settings and paired devices).</span></label>
+          )}
+          <button type="button" className="btn-neon text-xs disabled:opacity-40" disabled={rlBusy} onClick={async () => {
+            setRlBusy(true); setRlErr(null);
+            try {
+              const r = await apiFetch<{ installCommand: string; installCommandUnix: string }>(`/local-machines/${m.id}/token`, { method: 'POST', body: { streamHost: 'rubylight', replaceHost: rlReplace } });
+              setRlCmd(m.status?.platform === 'linux' ? r.installCommandUnix : r.installCommand);
+            } catch (e) { setRlErr(errText(e)); } finally { setRlBusy(false); }
+          }}>{rlBusy ? 'Making the command…' : m.streamHost === 'rubylight' ? 'Reinstall / update Rubylight' : 'Install Rubylight on this PC'}</button>
+          {rlCmd && <><CopyBox text={rlCmd} /><p className="text-slate-500">Run it in an administrator PowerShell on the PC (Linux: a terminal). It replaces this PC&rsquo;s agent login, so the command you ran before stops working.</p></>}
+          {rlErr && <p role="alert" className="text-neon-amber">⚠ {rlErr}</p>}
+        </div>
+      )}
 
       <div className="space-y-2 border-t border-white/5 pt-3">
         <p className="label">Virtual display (for Headless mode)</p>

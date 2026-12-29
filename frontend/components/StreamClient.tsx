@@ -39,7 +39,7 @@ export function useStreamSettings() {
     }
   }, []);
   return {
-    client: settings.client, host: settings.host || 'sunshine', current: settings.current, combos: settings.combos,
+    client: settings.client, host: settings.host || 'sunshine', current: settings.current, combos: settings.combos, rubylight: settings.rubylight,
     ready, error, chooseClient: (c: StreamClient) => choose({ client: c }), chooseHost: (h: StreamHost) => choose({ host: h }),
   };
 }
@@ -55,7 +55,7 @@ const STATUS_WORD: Record<string, string> = { recommended: 'recommended pairing'
 
 /** Stream settings: the software on the machine (host) and the app you play on (client), any pairing, with what to expect. */
 export function StreamClientPicker({ os }: { os: ClientOS }) {
-  const { client, host, current, combos, error, chooseClient, chooseHost } = useStreamSettings();
+  const { client, host, current, combos, rubylight, error, chooseClient, chooseHost } = useStreamSettings();
   const choice = <T extends string>(label: string, value: T, options: T[], names: Record<T, string>, onPick: (v: T) => void) => (
     <div className="flex flex-wrap items-center gap-2">
       <span className="label w-32">{label}</span>
@@ -89,6 +89,9 @@ export function StreamClientPicker({ os }: { os: ClientOS }) {
             ))}
           </ul>
         </details>
+      )}
+      {host === 'rubylight' && (
+        <p className="text-slate-500">Rubylight goes on the <strong>streaming PC</strong>, not on this computer: open that PC&rsquo;s <strong>Settings</strong> under Local PCs and choose <em>Install Rubylight on this PC</em>, or pick Rubylight when you add a PC. Download page: <a className="text-neon-cyan hover:underline" href={`https://github.com/RamazanKara/Rubylight/releases/tag/v${rubylight?.version || ""}`} target="_blank" rel="noreferrer">Rubylight {rubylight?.version}</a>.</p>
       )}
       <p className="text-slate-500">Install {CLIENT_LABEL[client]} on this computer: <code className="font-mono text-slate-300 break-all">{installCommand(client, os)}</code></p>
       {error && <p role="alert" className="text-neon-amber">⚠ {error}</p>}
