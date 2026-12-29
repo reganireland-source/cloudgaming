@@ -76,15 +76,55 @@ func TestNightjarPairsWithThePINItShows(t *testing.T) {
 	}
 }
 
-func TestNightjarStartsAStreamFromAPairedPC(t *testing.T) {
+func TestNightjarStreamsThroughTheSameLauncher(t *testing.T) {
 	h := nightjarHarness(t)
 	h.key("N")
 	h.key("m")
-	if h.m.prompt == nil || !strings.Contains(h.m.prompt.title, "Start Nightjar") {
-		t.Fatalf("m should offer to start Nightjar: %+v", h.m.prompt)
+	p := h.m.ml
+	if p == nil || !p.nightjar {
+		t.Fatalf("m should open the launcher for Nightjar: %+v", h.m.prompt)
 	}
-	if b := h.m.prompt.body; !strings.Contains(b, "--host") || !strings.Contains(b, "--app") || !strings.Contains(b, "--quit-on-exit") {
-		t.Fatalf("the exact command should be shown:\n%s", b)
+	has := map[string]bool{}
+	for _, f := range p.fields {
+		has[f.label] = true
+	}
+	for _, want := range []string{"What to open", "Streaming software", "Play with"} {
+		if !has[want] {
+			t.Fatalf("the launcher should offer %q; has %v", want, has)
+		}
+	}
+	if has["Quality"] || has["Frame rate"] || has["Video"] {
+		t.Fatalf("Nightjar keeps its own picture settings: %v", has)
+	}
+	if c := p.command(); !strings.Contains(c, "nightjar") || !strings.Contains(c, "--app") || !strings.Contains(c, "--quit-on-exit") {
+		t.Fatalf("the Nightjar command should be shown: %s", c)
+	}
+	h.key("enter")
+	if !strings.Contains(h.m.notice, "nightjar") || !strings.Contains(h.m.notice, "--app") {
+		t.Fatalf("start should run Nightjar (demo): %q", h.m.notice)
+	}
+}
+
+func TestPlayWithIsAFieldInTheLauncher(t *testing.T) {
+	h := nightjarHarness(t)
+	h.key("m")
+	p := h.m.ml
+	if p == nil || p.nightjar {
+		t.Fatal("Moonlight is the default launcher")
+	}
+	for i, f := range p.fields {
+		if f.label == "Play with" {
+			p.field = i
+		}
+	}
+	h.key("right")
+	if !h.m.usingNightjar() || !h.m.ml.nightjar {
+		t.Fatal("changing Play with should switch the launcher to Nightjar")
+	}
+	for _, f := range h.m.ml.fields {
+		if f.label == "Quality" {
+			t.Fatal("quality should disappear for Nightjar")
+		}
 	}
 }
 

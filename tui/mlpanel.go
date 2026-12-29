@@ -128,8 +128,10 @@ type mlPanel struct {
 	id       string // local PC id
 	local    bool   // one of your own PCs
 	mac      string
-	away     bool // GGGH has a tested internet address for this PC (stream from away from home)
-	big      bool // GRID-driver machine
+	away     bool   // GGGH has a tested internet address for this PC (stream from away from home)
+	big      bool   // GRID-driver machine
+	ownHost  string // the software on the machine itself (fixed by how it was set up)
+	nightjar bool   // the stream opens in Nightjar: it keeps its own quality settings, so only what to open and how the PC behaves are offered
 	def      string
 	presetIx int
 	presets  []string
@@ -159,14 +161,14 @@ var presetOrder = []string{"budget", "good", "high", "ultra"}
 func cycle(i, d, n int) int { return (i + d + n) % n }
 
 func newMLPanel(m *model, s *Machine, host string) *mlPanel {
-	p := newMLPanelFor(m, s.Name(), host, s.Quality, s.DisplayDriver == "grid", nil)
+	p := newMLPanelFor(m, s.Name(), host, s.Quality, s.DisplayDriver == "grid", nil, s.StreamHost)
 	p.id = s.ID
 	return p
 }
 
 // newMLPanelFor builds the launcher for a cloud machine (lp == nil) or one of your own PCs.
-func newMLPanelFor(m *model, name, host, quality string, big bool, lp *LocalMachine) *mlPanel {
-	p := &mlPanel{machine: name, host: host, big: big, local: lp != nil, def: quality, presets: presetOrder}
+func newMLPanelFor(m *model, name, host, quality string, big bool, lp *LocalMachine, ownHost string) *mlPanel {
+	p := &mlPanel{machine: name, host: host, big: big, local: lp != nil, def: quality, presets: presetOrder, nightjar: m.usingNightjar(), ownHost: normHost(ownHost)}
 	pf := m.cfg.Moonlight
 	if _, ok := streamPresets[p.def]; !ok {
 		p.def = "high" // the web launcher's fallback
@@ -233,8 +235,53 @@ func newMLPanelFor(m *model, name, host, quality string, big bool, lp *LocalMach
 		}
 	}
 	p.windowed = pf.Windowed
-	p.fields = p.buildFields(m)
+	p.rebuild(m)
 	return p
+}
+
+// rebuild lists the options. Nightjar keeps its own quality settings, so it only gets what to open and how the PC behaves.
+func (p *mlPanel) rebuild(m *model) {
+	p.fields = append(p.buildFields(m), p.streamFields(m)...)
+	if p.nightjar {
+		keep := map[string]bool{"Streaming software": true, "Play with": true, "What to open": true, "Screens & sound": true, "Wake the PC first": true, "Mute this computer": true}
+		var f []mlField
+		for _, x := range p.fields {
+			if keep[x.label] {
+				f = append(f, x)
+			}
+		}
+		p.fields = f
+	}
+	if p.field >= len(p.fields) {
+		p.field = 0
+	}
+}
+
+// streamFields: the two stream parameters that are not about picture quality. The software is fixed on the machine
+// (it is installed there); the app you play on can be switched here for this and later streams.
+func (p *mlPanel) streamFields(m *model) []mlField {
+	soft := mlField{"Streaming software", func() string {
+		t := hostName(p.ownHost) + " on this machine"
+		if c := comboText(p.ownHost, normClient(m.cfg.Client)); c != "" {
+			t += " · " + c
+		}
+		return t
+	}, func(int) tea.Cmd {
+		m.setNotice("The software is installed on the machine itself, so it can't be switched here. "+hostSwitchHint(p.local), false)
+		return nil
+	}}
+	play := mlField{"Play with", func() string { return clientName(normClient(m.cfg.Client)) }, func(int) tea.Cmd {
+		next := clientNightjar
+		if m.usingNightjar() {
+			next = clientMoonlight
+		}
+		m.cfg.Client = next
+		_ = saveConfig(m.cfg)
+		p.nightjar = next == clientNightjar
+		p.rebuild(m)
+		return m.saveChoice(map[string]any{"client": next})
+	}}
+	return []mlField{soft, play}
 }
 
 func onOff(b bool) string {
@@ -402,6 +449,13 @@ func (p *mlPanel) settings() mlSettings {
 }
 
 func (p *mlPanel) command() string {
+	if p.nightjar {
+		base := nightjarBase()
+		if base == nil {
+			base = []string{"nightjar"} // not installed here: show the command anyway
+		}
+		return commandLine(base, nightjarStreamArgs(p.machine, p.app()))
+	}
 	return commandLine(moonlightBase(), streamArgs(p.host, p.app(), p.settings()))
 }
 
@@ -490,9 +544,13 @@ func (m *model) mlView() string {
 	st := p.settings()
 	sc := p.screens[p.screenIx]
 	// short terminal (a small pane): keep the options and the stream line, drop the long notes
-	tight, tiny := m.bodyHeight() < 34, m.bodyHeight() < 24
+	tight, tiny := m.bodyHeight() < 36, m.bodyHeight() < 26
 	var b strings.Builder
-	b.WriteString(lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#ffffff")).Render("Moonlight · "+p.machine) + sDim.Render("  "+p.host) + "\n\n")
+	title := "Moonlight"
+	if p.nightjar {
+		title = "Nightjar"
+	}
+	b.WriteString(lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#ffffff")).Render(title+" · "+p.machine) + sDim.Render("  "+p.host) + "\n\n")
 	for i, f := range p.fields {
 		mark, val := "  ", "  "+sText.Render(f.text())+"  "
 		if i == p.field {
@@ -504,13 +562,17 @@ func (m *model) mlView() string {
 		}
 	}
 	b.WriteString("\n")
-	b.WriteString(sDim.Render("Stream: ") + sText.Render(st.summary()))
-	if p.local {
-		b.WriteString(sDim.Render(fmt.Sprintf(" · %s over your network", st.Codec)))
+	if p.nightjar {
+		b.WriteString(sDim.Render("Quality, resolution and codec are set in Nightjar's own settings. The PC must be saved and paired in Nightjar under the name \""+p.machine+"\" (key N switches back to Moonlight).") + "\n")
 	} else {
-		b.WriteString(sDim.Render(fmt.Sprintf(" · about %.1f GB per hour (billed by the cloud as data out)", st.gbPerHour())))
+		b.WriteString(sDim.Render("Stream: ") + sText.Render(st.summary()))
+		if p.local {
+			b.WriteString(sDim.Render(fmt.Sprintf(" · %s over your network", st.Codec)))
+		} else {
+			b.WriteString(sDim.Render(fmt.Sprintf(" · about %.1f GB per hour (billed by the cloud as data out)", st.gbPerHour())))
+		}
+		b.WriteString("\n" + sDim.Render(fmt.Sprintf("In the Moonlight app instead: Settings → Resolution → Custom → %d×%d", st.W, st.H)) + "\n")
 	}
-	b.WriteString("\n" + sDim.Render(fmt.Sprintf("In the Moonlight app instead: Settings → Resolution → Custom → %d×%d", st.W, st.H)) + "\n")
 	if tiny {
 		b.WriteString("\n" + pill("enter  START", gGreen) + "  " + pill("esc  CLOSE", rgb{125, 135, 150}))
 		return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(gCyan.color()).Padding(0, 2).Render(b.String())

@@ -297,11 +297,8 @@ func (m *model) startStreamPicker(s *Machine) tea.Cmd {
 		m.setNotice("This machine has no address yet.", true)
 		return nil
 	}
-	if m.usingNightjar() {
-		return m.startNightjar(s.Name())
-	}
-	if moonlightBase() == nil && !m.demo {
-		return m.installMoonlight("")
+	if base := m.clientBase(); base == nil && !m.demo {
+		return m.installClient()
 	}
 	m.ml = newMLPanel(m, s, host)
 	return nil
@@ -353,13 +350,10 @@ func (m *model) startLocalStream(p *LocalMachine) tea.Cmd {
 	if !m.localReady(p) {
 		return nil
 	}
-	if m.usingNightjar() {
-		return m.startNightjar(p.Name)
+	if base := m.clientBase(); base == nil && !m.demo {
+		return m.installClient()
 	}
-	if moonlightBase() == nil && !m.demo {
-		return m.installMoonlight("")
-	}
-	m.ml = newMLPanelFor(m, p.Name, localHost(p), "high", false, p)
+	m.ml = newMLPanelFor(m, p.Name, localHost(p), "high", false, p, p.StreamHost)
 	return nil
 }
 
@@ -371,7 +365,7 @@ func (m *model) copyLocalStreamCommand(p *LocalMachine) {
 		m.copyNightjarCommand(p.Name)
 		return
 	}
-	pn := newMLPanelFor(m, p.Name, localHost(p), "high", false, p)
+	pn := newMLPanelFor(m, p.Name, localHost(p), "high", false, p, p.StreamHost)
 	copyText(pn.command())
 	m.setNotice("Stream command copied ("+pn.app()+", "+pn.settings().summary()+", "+pn.mode+"). Paste it in a terminal.", false)
 }
@@ -465,8 +459,8 @@ func (m *model) launchStream() tea.Cmd {
 	m.rememberML()
 	m.ml = nil
 	st := p.settings()
-	args := streamArgs(p.host, p.app(), st)
-	base := moonlightBase()
+	args := m.clientArgs(p.machine, p.host, p.app(), st)
+	base := m.clientBase()
 	if m.demo {
 		note := "Demo: would "
 		if p.local {
@@ -479,11 +473,15 @@ func (m *model) launchStream() tea.Cmd {
 				note += fmt.Sprintf("switch its screens off and use a %d×%d virtual display (sound here), ", st.W, st.H)
 			}
 		}
-		m.setNotice(note+"run "+commandLine(base, args), false)
+		shown := base
+		if shown == nil && m.usingNightjar() {
+			shown = []string{"nightjar"}
+		}
+		m.setNotice(note+"run "+commandLine(shown, args), false)
 		return nil
 	}
 	if base == nil {
-		return m.installMoonlight("")
+		return m.installClient()
 	}
 	if !p.local {
 		ae, aeNote := findAero(p.monitorName())
@@ -494,13 +492,13 @@ func (m *model) launchStream() tea.Cmd {
 		printed := &headTail{}
 		c.Stdout, c.Stderr = printed, printed
 		if err := c.Start(); err != nil {
-			m.setNotice("Could not start Moonlight: "+err.Error(), true)
+			m.setNotice("Could not start "+clientName(normClient(m.cfg.Client))+": "+err.Error(), true)
 			return nil
 		}
 		if ae != nil {
 			ae.watch()
 		}
-		m.setNotice(strings.TrimSpace("Moonlight is starting: "+p.app()+" from "+p.host+" ("+st.summary()+"). "+aeNote), false)
+		m.setNotice(strings.TrimSpace(clientName(normClient(m.cfg.Client))+" is starting: "+p.app()+" from "+p.host+" ("+st.summary()+"). "+aeNote), false)
 		be, id, name := m.be, p.id, p.machine
 		return func() tea.Msg {
 			var notes []string
@@ -513,12 +511,12 @@ func (m *model) launchStream() tea.Cmd {
 	m.setNotice("Getting "+p.machine+" ready…", false)
 	be, id, name, host, mac := m.be, p.id, p.machine, p.host, p.mac
 	wake, mute, headless := p.wake && mac != "", p.mute && st.Mirror && runtime.GOOS == "darwin", !st.Mirror
-	away, app, monitor := p.away, p.app(), p.monitorName()
+	away, app, monitor, nightjar := p.away, p.app(), p.monitorName(), p.nightjar
 	return func() tea.Msg {
 		r := localPreparedMsg{id: id, name: name, host: host, args: args, headless: headless, monitor: monitor}
 		if !tcpUp(host) && away {
 			// Not at home? GGGH knows the PC's internet address (it changes with the provider), so ask it.
-			if wan, err := be.LocalAway(id); err == nil && wan != "" && tcpUp(wan) {
+			if wan, err := be.LocalAway(id); err == nil && wan != "" && tcpUp(wan) && !nightjar {
 				host = wan
 				r.host = wan
 				aw := st
@@ -584,7 +582,7 @@ func (m *model) onLocalPrepared(r localPreparedMsg) tea.Cmd {
 		m.setNotice("Not streaming: "+r.err.Error(), true)
 		return nil
 	}
-	base := moonlightBase()
+	base := m.clientBase()
 	ae, aeNote := findAero(r.monitor)
 	if ae != nil {
 		ae.focus()
@@ -596,7 +594,7 @@ func (m *model) onLocalPrepared(r localPreparedMsg) tea.Cmd {
 	printed := &headTail{}
 	c.Stdout, c.Stderr = printed, printed
 	if err := c.Start(); err != nil {
-		m.setNotice("Could not start Moonlight: "+err.Error(), true)
+		m.setNotice("Could not start "+clientName(normClient(m.cfg.Client))+": "+err.Error(), true)
 		return m.restoreAfter(r, nil, nil)
 	}
 	if ae != nil {
@@ -606,7 +604,7 @@ func (m *model) onLocalPrepared(r localPreparedMsg) tea.Cmd {
 		m.streams = map[string]*streamState{}
 	}
 	m.streams[r.id] = &streamState{name: r.name, headless: r.headless}
-	m.setNotice("Moonlight is starting: "+strings.Join(append(r.notes, "streaming from "+r.name), " · "), false)
+	m.setNotice(clientName(normClient(m.cfg.Client))+" is starting: "+strings.Join(append(r.notes, "streaming from "+r.name), " · "), false)
 	return m.restoreAfter(r, c, printed)
 }
 

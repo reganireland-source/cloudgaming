@@ -227,6 +227,48 @@ func (m *model) nightjarApp() string {
 	return "Desktop"
 }
 
+// comboText: how well this machine's software works with the app chosen (short; the web has the long notes).
+func comboText(host, client string) string {
+	switch {
+	case host == hostRubylight && client == clientMoonlight:
+		return "limited: Moonlight can pair only on the same network (Nightjar pairs anywhere)"
+	case host == hostRubylight:
+		return "the pairing Rubylight is built for"
+	case client == clientNightjar:
+		return "should work (not tried with a real stream)"
+	}
+	return ""
+}
+
+func hostSwitchHint(local bool) string {
+	if local {
+		return "Web app: this PC's Settings, Install Rubylight on this PC."
+	}
+	return "Pick the software when you launch a machine (key W sets the default)."
+}
+
+// clientBase / clientArgs: the program and arguments for the app you play on (the launcher serves both).
+func (m *model) clientBase() []string {
+	if m.usingNightjar() {
+		return nightjarBase()
+	}
+	return moonlightBase()
+}
+
+func (m *model) clientArgs(name, host, app string, st mlSettings) []string {
+	if m.usingNightjar() {
+		return nightjarStreamArgs(name, app)
+	}
+	return streamArgs(host, app, st)
+}
+
+func (m *model) installClient() tea.Cmd {
+	if m.usingNightjar() {
+		return m.installNightjar()
+	}
+	return m.installMoonlight("")
+}
+
 // installNightjar offers the Homebrew install (macOS) or says where to get Nightjar.
 func (m *model) installNightjar() tea.Cmd {
 	if _, err := exec.LookPath("brew"); err == nil && runtime.GOOS == "darwin" {

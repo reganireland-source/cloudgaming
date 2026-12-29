@@ -599,7 +599,7 @@ func TestDashboardAndPerformance(t *testing.T) {
 }
 
 func TestMoonlightFromTheTUI(t *testing.T) {
-	h := newHarness(t, 140, 40)
+	h := newHarness(t, 140, 46)
 	h.m.authed = true
 	h.exec(h.m.afterLogin())
 	h.poll()
@@ -690,7 +690,7 @@ func TestMoonlightSettingsMatchTheWeb(t *testing.T) {
 }
 
 func TestMoonlightOnALocalPC(t *testing.T) {
-	h := newHarness(t, 140, 40)
+	h := newHarness(t, 140, 46)
 	h.m.authed = true
 	h.exec(h.m.afterLogin())
 	h.poll()

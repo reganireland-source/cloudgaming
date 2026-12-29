@@ -71,6 +71,7 @@ type Machine struct {
 	AutoStopMin    *float64              `json:"auto_stop_minutes"`
 	AutoShelveDays *float64              `json:"auto_shelve_days"`
 	DisplayDriver  string                `json:"display_driver"`
+	StreamHost     string                `json:"stream_host"` // the software on the machine: "sunshine" (or empty) or "rubylight"
 	Addons         []struct{ ID string } `json:"addons"`
 	Standing       *Standing             `json:"standing"`
 }
@@ -384,6 +385,7 @@ type LocalMachine struct {
 	Mac         string         `json:"mac"`
 	AwayOK      bool           `json:"awayOk"`      // GGGH has tested this PC's internet address: it can be streamed from away from home
 	DisplayMode string         `json:"displayMode"` // "mirror" or "headless": the PC's default for streaming
+	StreamHost  string         `json:"streamHost"`  // the software on the PC: "sunshine" or "rubylight"
 	Status      map[string]any `json:"status"`
 }
 
