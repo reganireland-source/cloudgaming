@@ -502,15 +502,20 @@ func (m *model) mlKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		copyText(p.command())
 		m.setNotice("Stream command copied. Paste it in a terminal.", false)
 	case "p":
+		// Pairs for the app chosen under "Play with": Nightjar asks for its PIN, Moonlight shows the pair command.
 		if p.local {
 			host, name := p.host, p.machine
+			lp := m.selectedLocal()
 			m.ml = nil
+			if m.usingNightjar() && lp != nil {
+				return m, m.pairLocalNightjar(lp)
+			}
 			return m, m.pairLocal(name, host)
 		}
 		s := m.selected()
 		m.ml = nil
 		if s != nil {
-			return m, m.whenReady(s, "Pair", func(m *model, s *Machine) tea.Cmd { return m.cmdAct(s.ID, "pair", "Pair", nil) })
+			return m, m.whenReady(s, "Pair", (*model).pairCloud)
 		}
 	case "enter":
 		return m, m.launchStream()
@@ -612,7 +617,7 @@ func (m *model) mlView() string {
 		b.WriteString("\n" + sDim.Render(strings.Join(wrap(p.command(), 76), "\n")) + "\n")
 	}
 	b.WriteString("\n")
-	b.WriteString(pill("enter  START STREAMING", gGreen) + "  " + pill("c  COPY COMMAND", gCyan) + "  " + pill("esc  CLOSE", rgb{125, 135, 150}))
+	b.WriteString(pill("enter  START STREAMING", gGreen) + "  " + pill("c  COPY COMMAND", gCyan) + "  " + pill("p  PAIR FIRST", gCyan) + "  " + pill("esc  CLOSE", rgb{125, 135, 150}))
 	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(gCyan.color()).Padding(1, 3).Render(b.String())
 }
 

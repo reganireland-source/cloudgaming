@@ -275,6 +275,9 @@ func (m *model) wizardHints() [][2]string {
 func machineRow(x Machine, selected bool, w int) string {
 	l1 := truncate(x.Name(), w-2)
 	l2 := statusPill(x.Status) + sDim.Render(fmt.Sprintf(" %s · %s/h", x.Provider, money(x.CostPerHour)))
+	if x.Status == "running" || x.Status == "starting" {
+		l2 += " " + hostGlyph(normHost(x.StreamHost))
+	}
 	if x.Spot {
 		l2 += " " + lipgloss.NewStyle().Foreground(cAmber).Render("spot")
 	}
@@ -380,7 +383,8 @@ func (m *model) entryRow(i int, selected bool, w int) string {
 	p := m.local[i-len(m.machines)]
 	e := perfEntry{local: &p}
 	l1 := truncate(p.Name, w-2)
-	l2 := e.pill() + sDim.Render(" local PC")
+	lp := p
+	l2 := e.pill() + sDim.Render(" local PC ") + hostGlyph(localActiveHost(&lp))
 	bar := lipgloss.NewStyle().Foreground(gCyan.color()).Render("▌")
 	if selected {
 		return bar + " " + lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#ffffff")).Render(l1) + "\n" + bar + " " + l2
@@ -391,7 +395,7 @@ func (m *model) entryRow(i int, selected bool, w int) string {
 // localDetail: one of your own PCs: what it is, then the same monitor the cloud machines get.
 func (m *model) localDetail(p *LocalMachine, w, h int) string {
 	e := perfEntry{local: p}
-	head := sBold.Render(p.Name) + "  " + e.pill()
+	head := sBold.Render(p.Name) + "  " + e.pill() + "  " + hostBadge(localActiveHost(p))
 	info := []string{"Local PC"}
 	if v := agentVersion(p.Status); v != "" {
 		info = append(info, "agent v"+v) // early: the line is cut off at the right on narrow windows
@@ -540,6 +544,9 @@ func (m *model) detailView(s *Machine, w, h int) string {
 	}
 	var head []string
 	title := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#ffffff")).Render(s.Name()) + "  " + statusPill(s.Status)
+	if s.Status == "running" || s.Status == "starting" || s.Status == "stopped" {
+		title += "  " + hostBadge(normHost(s.StreamHost))
+	}
 	if s.Busy() {
 		title += " " + m.spin.View()
 	}

@@ -22,6 +22,7 @@ import (
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 )
 
 const (
@@ -475,4 +476,28 @@ func (m *model) startNightjar(pc string) tea.Cmd {
 func (m *model) copyNightjarCommand(pc string) {
 	copyText(m.nightjarStreamCommand(pc))
 	m.setNotice("Nightjar command copied. Paste it in a terminal.", false)
+}
+
+// hostBadge: which streaming software runs on a machine, as a bold pill (Sunshine amber with a sun, Rubylight ruby with a gem).
+func hostBadge(host string) string {
+	if host == hostRubylight {
+		return pill("◆ RUBYLIGHT", rgb{251, 58, 99})
+	}
+	return pill("☀ SUNSHINE", rgb{251, 191, 36})
+}
+
+// hostGlyph: the same, as one coloured symbol for list rows.
+func hostGlyph(host string) string {
+	if host == hostRubylight {
+		return lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#fb3a63")).Render("◆")
+	}
+	return lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#fbbf24")).Render("☀")
+}
+
+// localActiveHost: the software running on one of your PCs (the agent's active host; else what GGGH has on record).
+func localActiveHost(lp *LocalMachine) string {
+	if _, active, _ := localHosts(lp); active != "" {
+		return normHost(active)
+	}
+	return normHost(lp.StreamHost)
 }

@@ -223,3 +223,38 @@ func TestSwitchHostOnACloudMachineBuiltWithBoth(t *testing.T) {
 		t.Fatal("no switch prompt for a one-host machine")
 	}
 }
+
+func TestPairFirstInTheLauncherFollowsPlayWith(t *testing.T) {
+	h := nightjarHarness(t)
+	h.m.cfg.Client = clientNightjar
+	for i := 0; i < 12 && h.m.selectedLocal() == nil; i++ {
+		h.key("down")
+	}
+	if h.m.selectedLocal() == nil {
+		t.Fatal("the demo has a local PC to select")
+	}
+	h.key("m")
+	if h.m.ml == nil {
+		t.Fatal("the launcher should open")
+	}
+	h.key("p")
+	if h.m.prompt == nil || !strings.Contains(strings.ToLower(h.m.prompt.title), "nightjar") {
+		t.Fatalf("with Nightjar chosen, pairing first should ask for Nightjar's PIN: %+v", h.m.prompt)
+	}
+}
+
+func TestMachineDetailShowsTheStreamingSoftwareBadge(t *testing.T) {
+	h := nightjarHarness(t)
+	if v := h.view(); !strings.Contains(v, "SUNSHINE") {
+		t.Fatalf("the selected machine should show a Sunshine badge:\n%s", v)
+	}
+	if hostBadge(hostRubylight) == hostBadge(hostSunshine) || !strings.Contains(hostBadge(hostRubylight), "RUBYLIGHT") {
+		t.Fatal("Rubylight has its own badge")
+	}
+	for i := 0; i < 12 && h.m.selectedLocal() == nil; i++ {
+		h.key("down")
+	}
+	if v := h.view(); !strings.Contains(v, "SUNSHINE") && !strings.Contains(v, "RUBYLIGHT") {
+		t.Fatalf("a local PC shows its software too:\n%s", v)
+	}
+}
