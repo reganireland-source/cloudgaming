@@ -47,9 +47,9 @@ const MAX_SCRIPT = 4000;
 
 /** What the app may ask for, and what the launcher token may ask for. */
 export type CommandKind = 'refresh' | 'sleep' | 'restart' | 'shutdown' | 'sunshine-restart' | 'sunshine-pin' | 'display-set' | 'display-headless' | 'display-restore' | 'script'
-  | 'diagnose' | 'record' | 'logs' | 'power-plan' | 'gpu-clocks' | 'sunshine-config' | 'sunshine-config-restore' | 'away-prepare' | 'away-diagnose' | 'ssh-diagnose' | 'ssh-setup' | 'tunnel-open';
+  | 'diagnose' | 'record' | 'logs' | 'power-plan' | 'gpu-clocks' | 'sunshine-config' | 'sunshine-config-restore' | 'host-switch' | 'away-prepare' | 'away-diagnose' | 'ssh-diagnose' | 'ssh-setup' | 'tunnel-open';
 const APP_KINDS: CommandKind[] = ['refresh', 'sleep', 'restart', 'shutdown', 'sunshine-restart', 'sunshine-pin', 'display-set', 'display-headless', 'display-restore', 'script',
-  'diagnose', 'record', 'logs', 'power-plan', 'gpu-clocks', 'sunshine-config', 'sunshine-config-restore', 'away-prepare', 'away-diagnose', 'ssh-diagnose', 'ssh-setup'];
+  'diagnose', 'record', 'logs', 'power-plan', 'gpu-clocks', 'sunshine-config', 'sunshine-config-restore', 'host-switch', 'away-prepare', 'away-diagnose', 'ssh-diagnose', 'ssh-setup'];
 const LAUNCHER_KINDS: CommandKind[] = ['display-set', 'display-headless', 'display-restore'];
 
 const MAC_RE = /^[0-9A-Fa-f]{2}([:-][0-9A-Fa-f]{2}){5}$/;
@@ -197,6 +197,10 @@ function checkArgs(kind: CommandKind, args: any, scriptEnabled: boolean): Record
     case 'gpu-clocks':
       if (a.action !== 'lock' && a.action !== 'reset') throw new MachineRequestError(400, 'The action is "lock" or "reset".');
       return { action: a.action };
+    case 'host-switch': {
+      if (a.host !== 'sunshine' && a.host !== 'rubylight') throw new MachineRequestError(400, 'The host to switch to is "sunshine" or "rubylight".');
+      return { host: a.host, force: a.force === true };
+    }
     case 'away-prepare':
     case 'away-diagnose':
     case 'ssh-diagnose': return {};

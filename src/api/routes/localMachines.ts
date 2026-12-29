@@ -46,9 +46,9 @@ export function publicApi(req: Request): string {
 }
 
 /** Pasted once into an elevated PowerShell on the PC. */
-/** `host` and `replace` only add their switches when Rubylight is chosen: the Sunshine command is exactly what it always was. */
-function installCommand(api: string, token: string, host: StreamHost = 'sunshine', replace = false): string {
-  const extra = host === 'rubylight' ? ` -StreamHost rubylight${replace ? ' -ReplaceHost' : ''}` : '';
+/** `host`, `replace` and `alongside` only add their switches when Rubylight is chosen: the Sunshine command is exactly what it always was. */
+function installCommand(api: string, token: string, host: StreamHost = 'sunshine', replace = false, alongside = false): string {
+  const extra = host === 'rubylight' ? ` -StreamHost rubylight${alongside ? ' -Alongside' : replace ? ' -ReplaceHost' : ''}` : '';
   return `& ([scriptblock]::Create((irm '${api}/local-agent/install.ps1'))) -Token '${token}' -Api '${api}'${extra}`;
 }
 
@@ -70,8 +70,8 @@ router.post('/', async (req: Request, res: Response) => {
   try {
     noStore(res);
     const { machine, agentToken } = await createLocalMachine(req.userId!, req.body || {});
-    const host = asStreamHost(req.body?.streamHost), replace = req.body?.replaceHost === true;
-    res.status(201).json({ machine, agentToken, installCommand: installCommand(publicApi(req), agentToken, host, replace), installCommandUnix: installCommandUnix(publicApi(req), agentToken, host) });
+    const host = asStreamHost(req.body?.streamHost), replace = req.body?.replaceHost === true, alongside = req.body?.alongside === true;
+    res.status(201).json({ machine, agentToken, installCommand: installCommand(publicApi(req), agentToken, host, replace, alongside), installCommandUnix: installCommandUnix(publicApi(req), agentToken, host) });
   } catch (e) { sendRouteError(res, e, 'Failed to add the local machine'); }
 });
 
@@ -87,8 +87,8 @@ router.post('/:id/token', async (req: Request, res: Response) => {
   try {
     noStore(res);
     const agentToken = await rotateAgentToken(req.userId!, req.params.id);
-    const host = asStreamHost(req.body?.streamHost), replace = req.body?.replaceHost === true;
-    res.json({ agentToken, installCommand: installCommand(publicApi(req), agentToken, host, replace), installCommandUnix: installCommandUnix(publicApi(req), agentToken, host) });
+    const host = asStreamHost(req.body?.streamHost), replace = req.body?.replaceHost === true, alongside = req.body?.alongside === true;
+    res.json({ agentToken, installCommand: installCommand(publicApi(req), agentToken, host, replace, alongside), installCommandUnix: installCommandUnix(publicApi(req), agentToken, host) });
   } catch (e) { sendRouteError(res, e, 'Failed to make a new token'); }
 });
 

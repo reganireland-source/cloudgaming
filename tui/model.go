@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -1030,12 +1031,14 @@ func (m *model) machinesKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		case "o":
 			if lp.LanIP != "" {
-				openURL("https://" + lp.LanIP + ":47990")
+				openURL("https://" + lp.LanIP + ":" + strconv.Itoa(adminPort(lp)))
 				m.setNotice("Opened Sunshine on "+lp.Name+" in your browser.", false)
 			}
 			return m, nil
 		case "X":
 			return m, m.screensBack(lp)
+		case "T":
+			return m, m.switchHost(lp)
 		case "V":
 			cmd := "irm '" + strings.TrimRight(m.cfg.API, "/") + "/local-agent/virtual-display.ps1' | iex"
 			copyText(cmd)

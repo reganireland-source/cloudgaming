@@ -39,7 +39,7 @@ import { withRubylightPins } from './streamHost';
 export const AGENT_PS1 = String.raw`# GGGH agent for a local Windows PC. Connects out to GGGH; opens nothing.
 param([string]$Mode = 'service', [string]$Sid = '', [int]$Port = 22, [string]$TargetHost = '127.0.0.1')
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '24'
+$AgentVersion = '25'
 $Dir = Join-Path $env:ProgramData 'GGGH'
 $DispDir = Join-Path $Dir 'display'
 $Log = Join-Path $Dir 'agent.log'
@@ -319,30 +319,77 @@ public static class Disp {
 # ---------------------------------------------------------------------------
 $cfg = Get-Content (Join-Path $Dir 'agent.json') -Raw | ConvertFrom-Json
 $Headers = @{ Authorization = ('Bearer ' + $cfg.token) }
-# The streaming host on this PC: Sunshine, or Rubylight (same ports, same admin API and sunshine.conf; its own service, folders and log).
-# Called at start and before each status, so installing or switching the host is noticed without a restart.
-function Set-StreamHost {
+# The streaming hosts on this PC: Sunshine and/or Rubylight. One is ACTIVE (the one GGGH talks to, pairs with and reads).
+# Alone, Rubylight uses Sunshine's ports and admin API; installed beside Sunshine ("side by side") it has its own service and
+# its own base port (48589 or the next free range), which is read from its settings. With both installed, the marker file
+# active-host.txt says which one is on (the host-switch command changes it). Called at start and before each status.
+$ActiveHostFile = Join-Path $Dir 'active-host.txt'
+$script:InstalledHosts = @('sunshine')
+$script:BasePort = 47989
+$script:ApiPort = 47990
+$script:RubyPort = 0
+
+function Get-ConfPort($conf, $fallback) {
+  try {
+    foreach ($l in @(Get-Content $conf -ErrorAction Stop)) { if ($l -match '^\s*port\s*=\s*(\d{4,5})\s*$') { return [int]$Matches[1] } }
+  } catch { }
+  return $fallback
+}
+
+function Get-SunshineInfo {
+  $exe = Join-Path (Join-Path $env:ProgramFiles 'Sunshine') 'sunshine.exe'
+  if (-not (Test-Path $exe) -or -not (Get-Service -Name 'SunshineService' -ErrorAction SilentlyContinue)) { return $null }
+  $dir = Join-Path $env:ProgramFiles 'Sunshine'
+  return @{ svc = 'SunshineService'; exe = $exe; conf = (Join-Path $dir 'config\sunshine.conf'); log = (Join-Path $dir 'config\sunshine.log'); port = 47989 }
+}
+
+function Get-RubylightInfo($otherInstalled) {
   $svc = 'ApolloService'
   try { $svc = [string](Get-ItemProperty 'HKLM:\SOFTWARE\Rubylight' -Name ServiceName -ErrorAction Stop).ServiceName } catch { }
   if (-not $svc) { $svc = 'ApolloService' }
-  $rubyExe = Join-Path $env:ProgramFiles 'Rubylight\butterpollo.exe'
+  $exe = Join-Path $env:ProgramFiles 'Rubylight\butterpollo.exe'
+  $cfgDir = Join-Path $env:ProgramData 'Butterpollo\config'
   try {
     $cim = Get-CimInstance Win32_Service -Filter ("Name='{0}'" -f $svc) -ErrorAction Stop
-    if ($cim -and $cim.PathName -match '"?([^"]*)\\butterpollo-service\.exe') { $c = Join-Path $Matches[1] 'butterpollo.exe'; if (Test-Path $c) { $rubyExe = $c } }
+    if ($cim -and $cim.PathName) {
+      if ($cim.PathName -match '"?([^"]*)\\butterpollo-service\.exe') { $c = Join-Path $Matches[1] 'butterpollo.exe'; if (Test-Path $c) { $exe = $c } }
+      if ($cim.PathName -match '--config-dir\s+"([^"]+)"') { $cfgDir = $Matches[1] } elseif ($cim.PathName -match '--config-dir\s+(\S+)') { $cfgDir = $Matches[1] }
+    }
   } catch { }
-  if ((Test-Path $rubyExe) -and (Get-Service -Name $svc -ErrorAction SilentlyContinue)) {
-    $cfgDir = Join-Path $env:ProgramData 'Butterpollo\config'
-    $script:StreamHost = 'rubylight'; $script:HostLabel = 'Rubylight'; $script:SunshineService = $svc
-    $script:SunshineExe = $rubyExe
-    $script:SunshineConf = Join-Path $cfgDir 'sunshine.conf'
-    $script:SunshineLog = Join-Path $cfgDir 'logs\butterpollo.log'
+  if (-not (Test-Path $exe) -or -not (Get-Service -Name $svc -ErrorAction SilentlyContinue)) { return $null }
+  $conf = Join-Path $cfgDir 'sunshine.conf'
+  $fb = 47989; if ($otherInstalled) { $fb = 48589 }
+  return @{ svc = $svc; exe = $exe; conf = $conf; log = (Join-Path $cfgDir 'logs\butterpollo.log'); port = (Get-ConfPort $conf $fb) }
+}
+
+function Set-StreamHost {
+  $sun = Get-SunshineInfo
+  $rl = Get-RubylightInfo ([bool]$sun)
+  $inst = @(); if ($sun) { $inst += 'sunshine' }; if ($rl) { $inst += 'rubylight' }
+  $script:InstalledHosts = $inst
+  $script:RubyPort = $(if ($rl) { [int]$rl.port } else { 0 })
+  $pick = 'sunshine'
+  if ($inst.Count -eq 2) {
+    $m = ''; try { $m = (Get-Content $ActiveHostFile -Raw -ErrorAction Stop).Trim() } catch { }
+    if ($m -eq 'rubylight' -or $m -eq 'sunshine') { $pick = $m }
+    else {
+      # no marker yet: whichever one is running
+      try { if ((Get-Service -Name $rl.svc).Status -eq 'Running' -and (Get-Service -Name $sun.svc).Status -ne 'Running') { $pick = 'rubylight' } } catch { }
+    }
+  } elseif ($rl) { $pick = 'rubylight' }
+  if ($pick -eq 'rubylight' -and $rl) {
+    $script:StreamHost = 'rubylight'; $script:HostLabel = 'Rubylight'; $script:SunshineService = $rl.svc
+    $script:SunshineExe = $rl.exe; $script:SunshineConf = $rl.conf; $script:SunshineLog = $rl.log
+    $script:BasePort = [int]$rl.port
   } else {
     $dir = Join-Path $env:ProgramFiles 'Sunshine'
     $script:StreamHost = 'sunshine'; $script:HostLabel = 'Sunshine'; $script:SunshineService = 'SunshineService'
     $script:SunshineExe = Join-Path $dir 'sunshine.exe'
     $script:SunshineConf = Join-Path $dir 'config\sunshine.conf'
     $script:SunshineLog = Join-Path $dir 'config\sunshine.log'
+    $script:BasePort = 47989
   }
+  $script:ApiPort = $script:BasePort + 1
 }
 Set-StreamHost
 $HighPerf = '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c'
@@ -524,7 +571,7 @@ function Get-Extras($streaming) {
     # What can hold the game or the stream back: encoder load, GPU clocks and why they are held down, the screen's refresh rate.
     try { $e = Smi-Enc; if ($e -and $null -ne $e.enc) { $x.encPct = $e.enc } } catch { }
     try { $q = Smi 'clocks.gr,clocks.max.gr'; if ($q -and $q.Count -ge 2) { $x.gpuClock = @((N $q[0]), (N $q[1])) } } catch { }
-    try { $q = Smi 'clocks_throttle_reasons.active'; if ($q -and [string]$q[0] -match '^0x[0-9a-fA-F]+$') { $x.throttle = [string]$q[0] } } catch { }
+    try { $q = @(Smi 'clocks_throttle_reasons.active'); if ($q -and [string]$q[0] -match '^0x[0-9a-fA-F]+$') { $x.throttle = [string]$q[0] } } catch { }
     try { $hz = [int](Get-CimInstance Win32_VideoController -ErrorAction Stop | Measure-Object -Property CurrentRefreshRate -Maximum).Maximum; if ($hz -gt 0) { $x.screenHz = $hz } } catch { }
   }
   try {
@@ -554,7 +601,7 @@ function Get-Extras($streaming) {
   try {
     $q = Smi 'pcie.link.gen.current,pcie.link.gen.max,pcie.link.width.current,pcie.link.width.max'
     if ($q -and $q.Count -ge 4) { $x.pcie = @{ lg = (N $q[0]); lx = (N $q[1]); lw = (N $q[2]); lm = (N $q[3]) } }
-    $f = Smi 'fan.speed'; if ($f) { $fv = N $f[0]; if ($null -ne $fv) { $x.fan = $fv } }
+    $f = @(Smi 'fan.speed'); if ($f) { $fv = N $f[0]; if ($null -ne $fv) { $x.fan = $fv } }
   } catch { }
   try {
     $lines = @(Tail-Lines $SunshineLog 600 120000)
@@ -569,7 +616,7 @@ function Get-Extras($streaming) {
   } catch { }
   # The streaming device: seen on Sunshine's ports; ping it a few times while somebody is streaming.
   try {
-    $c = @(Get-NetTCPConnection -LocalPort 47984, 47989, 48010 -ErrorAction Stop | Where-Object { $_.RemoteAddress -match '^\d{1,3}(\.\d{1,3}){3}$' -and $_.RemoteAddress -notmatch '^(127\.|0\.)' } | Select-Object -First 1)
+    $c = @(Get-NetTCPConnection -LocalPort ($BasePort - 5), $BasePort, ($BasePort + 21) -ErrorAction Stop | Where-Object { $_.RemoteAddress -match '^\d{1,3}(\.\d{1,3}){3}$' -and $_.RemoteAddress -notmatch '^(127\.|0\.)' } | Select-Object -First 1)
     if ($c.Count) { $script:clientIp = $c[0].RemoteAddress }
     if (-not $streaming) { $script:clientIp = $null }
     if ($script:clientIp) {
@@ -650,6 +697,7 @@ function Get-Status {
   $s.display = @{ mode = $(if (Test-Path $HeadlessFile) { 'headless' } else { 'mirror' }); virtual = [bool]$vi.virtual; virtualState = [string]$vi.state; seen = @($vi.seen) }
   try { $sv = Get-Service -Name $SunshineService -ErrorAction Stop; $s.sunshine = $sv.Status.ToString() } catch { $s.sunshine = 'NotInstalled' }
   $s.streamHost = $StreamHost
+  $s.hosts = @{ installed = @($InstalledHosts); active = $StreamHost; sunshinePort = 47989; rubylightPort = $RubyPort }
   try {
     if (-not $script:extrasAt -or ((Get-Date) - $script:extrasAt).TotalSeconds -ge 20) {
       $script:extras = Get-Extras ($s.streaming -eq $true)
@@ -826,8 +874,8 @@ function Do-PowerPlan($plan) {
 
 function Do-GpuClocks($action) {
   if ($action -eq 'reset') { $o = (& nvidia-smi -rgc 2>&1) | Out-String; return @(($LASTEXITCODE -eq 0), ('GPU clocks unlocked. ' + $o.Trim())) }
-  $p = Smi 'clocks.max.sm'
-  if (-not $p) { return @($false, 'Could not read the GPU maximum clock.') }
+  $p = @(Smi 'clocks.max.sm')
+  if (-not $p.Count) { return @($false, 'Could not read the GPU maximum clock.') }
   $max = [int](N $p[0]); $min = [int]($max * 0.85)
   $o = (& nvidia-smi -lgc ('{0},{1}' -f $min, $max) 2>&1) | Out-String
   return @(($LASTEXITCODE -eq 0), ('GPU clocks locked to {0}-{1} MHz until the PC restarts (or you unlock them). {2}' -f $min, $max, $o.Trim()))
@@ -934,12 +982,70 @@ function Sync-OutputName($st) {
   } else { Log ('mirror: could not set output_name: ' + [string]$r[1]) }
 }
 
+# Switch the active streaming host (both are installed). The other one is stopped and set to start by hand, so only one answers
+# on this PC; if the new one does not come up, the old one is started again. Refuses during a stream unless force is set.
+function Wait-Service($name, $want, $secs) {
+  for ($i = 0; $i -lt ($secs * 2); $i++) {
+    try { if ((Get-Service -Name $name -ErrorAction Stop).Status.ToString() -eq $want) { return $true } } catch { }
+    Start-Sleep -Milliseconds 500
+  }
+  return $false
+}
+
+function Do-HostSwitch($target, $force) {
+  if ($target -ne 'sunshine' -and $target -ne 'rubylight') { return @($false, 'The host to switch to is sunshine or rubylight.') }
+  $sun = Get-SunshineInfo
+  $rl = Get-RubylightInfo ([bool]$sun)
+  if (-not $sun -or -not $rl) { return @($false, 'Only one streaming host is installed on this PC, so there is nothing to switch to. Install the other one beside it first.') }
+  $name = $(if ($target -eq 'rubylight') { 'Rubylight' } else { 'Sunshine' })
+  $new = $(if ($target -eq 'rubylight') { $rl } else { $sun })
+  $old = $(if ($target -eq 'rubylight') { $sun } else { $rl })
+  $oldName = $(if ($target -eq 'rubylight') { 'Sunshine' } else { 'Rubylight' })
+  $newRunning = $false; $oldRunning = $false
+  try { $newRunning = ((Get-Service -Name $new.svc).Status.ToString() -eq 'Running'); $oldRunning = ((Get-Service -Name $old.svc).Status.ToString() -eq 'Running') } catch { }
+  if ($StreamHost -eq $target -and $newRunning -and -not $oldRunning) { return @($true, ('{0} is already the active host.' -f $name)) }
+  if (-not $force) {
+    $e = @(Smi 'encoder.stats.sessionCount')   # @() keeps a single value an array
+    if ($e.Count -and [int](N $e[0]) -gt 0) { return @($false, 'Someone is streaming from this PC. Switching ends the stream: switch again when it is over, or confirm that you want to end it.') }
+  }
+  try {
+    Set-Service -Name $old.svc -StartupType Manual
+    Stop-Service -Name $old.svc -Force -ErrorAction SilentlyContinue
+    [void](Wait-Service $old.svc 'Stopped' 25)
+    Set-Service -Name $new.svc -StartupType Automatic
+    Start-Service -Name $new.svc
+    if (-not (Wait-Service $new.svc 'Running' 40)) { throw ('{0} did not start.' -f $name) }
+  } catch {
+    $why = $_.Exception.Message
+    try { Set-Service -Name $old.svc -StartupType Automatic; Start-Service -Name $old.svc -ErrorAction SilentlyContinue; Set-Service -Name $new.svc -StartupType Manual } catch { }
+    return @($false, ('Could not switch to {0} ({1}). {2} was started again.' -f $name, $why, $oldName))
+  }
+  $target | Set-Content $ActiveHostFile -Encoding ASCII
+  Set-StreamHost
+  $script:lastOutSync = [datetime]::MinValue
+  $answers = $false
+  for ($i = 0; $i -lt 20; $i++) {
+    Beat
+    try { $r = Sunshine-Api 'GET' '/api/configLocale' $null; if (([string]$r -split '\|')[-1] -match '^(200|401)$') { $answers = $true; break } } catch { }
+    Start-Sleep -Seconds 1
+  }
+  $msg = ('{0} is now the active streaming host; {1} is stopped (it starts only when you switch back).' -f $name, $oldName)
+  if ($target -eq 'rubylight' -and $script:BasePort -ne 47989) {
+    $lan = ''; try { $lan = [string](Get-NetInfo).lanIp } catch { }
+    $msg += (' Rubylight uses its own port: in Nightjar or Moonlight add this PC as {0}:{1}.' -f $lan, $script:BasePort)
+  }
+  if (-not $answers) { $msg += (' ({0} was slow to answer; give it a minute.)' -f $name) }
+  return @($true, $msg)
+}
+
 # Curl.exe (in every Windows 11) talks to Sunshine's self-signed HTTPS; the login goes in on stdin, not the command line.
 function Sunshine-Api($method, $path, $bodyFile) {
-  $conf = 'user = "{0}:{1}"' -f $cfg.sunshineUser, $cfg.sunshinePassword
+  $lu = [string]$cfg.sunshineUser; $lp = [string]$cfg.sunshinePassword
+  if ($StreamHost -eq 'rubylight' -and $cfg.rubylightPassword) { $lu = [string]$cfg.rubylightUser; $lp = [string]$cfg.rubylightPassword }
+  $conf = 'user = "{0}:{1}"' -f $lu, $lp
   $args2 = @('-sk', '-m', '10', '-K', '-', '-X', $method, '-w', '|%{http_code}')
   if ($bodyFile) { $args2 += @('-H', 'Content-Type: application/json', '--data-binary', ('@' + $bodyFile)) }
-  $args2 += ('https://localhost:47990' + $path)
+  $args2 += ('https://localhost:' + $ApiPort + $path)
   return ($conf | & curl.exe @args2)
 }
 
@@ -1325,6 +1431,7 @@ function Run-Command($c) {
       'diagnose' { $r = Do-Diagnose $c; Report $c.id $r[0] $r[1] }
       'record' { $r = Do-Record $c; Report $c.id $r[0] $r[1] }
       'logs' { $r = Do-Logs $c; Report $c.id $r[0] $r[1] }
+      'host-switch' { $r = Do-HostSwitch ([string]$c.args.host) ([bool]$c.args.force); Report $c.id $r[0] $r[1] }
       'power-plan' { $r = Do-PowerPlan ([string]$c.args.plan); Report $c.id $r[0] $r[1] }
       'gpu-clocks' { $r = Do-GpuClocks ([string]$c.args.action); Report $c.id $r[0] $r[1] }
       'script' { $r = Do-Script ([string]$c.args.script); Report $c.id $r[0] $r[1] }
@@ -1436,7 +1543,8 @@ export const INSTALL_PS1 = withRubylightPins(String.raw`# GGGH local machine ins
 param(
   [Parameter(Mandatory = $true)][string]$Token, [Parameter(Mandatory = $true)][string]$Api,
   [string]$StreamHost = '',
-  [switch]$ReplaceHost
+  [switch]$ReplaceHost,
+  [switch]$Alongside
 )
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -1468,9 +1576,10 @@ if ($StreamHost -eq 'rubylight') {
   $HostLabel = 'Rubylight'
   $SunshineExe = Join-Path $env:ProgramFiles 'Rubylight\butterpollo.exe'
   if (-not (Test-Path $SunshineExe)) {
-    if ((Test-Path (Join-Path $SunshineDir 'sunshine.exe')) -and -not $ReplaceHost) {
-      Write-Host 'Sunshine is already installed on this PC. Rubylight can replace it and keep its settings and paired devices.' -ForegroundColor Yellow
-      Write-Host 'To switch, run the same command again with  -ReplaceHost  added at the end.' -ForegroundColor Yellow
+    if ((Test-Path (Join-Path $SunshineDir 'sunshine.exe')) -and -not $ReplaceHost -and -not $Alongside) {
+      Write-Host 'Sunshine is already installed on this PC. Choose how to add Rubylight:' -ForegroundColor Yellow
+      Write-Host '  keep both and switch between them (new pairing needed for Rubylight):  add  -Alongside  at the end' -ForegroundColor Yellow
+      Write-Host '  replace Sunshine (keeps its settings and paired devices):               add  -ReplaceHost  at the end' -ForegroundColor Yellow
       return
     }
     Write-Host '2/5 Installing Rubylight __RL_VERSION__ (about 90 MB, this takes a few minutes)...'
@@ -1480,12 +1589,12 @@ if ($StreamHost -eq 'rubylight') {
     if ($got -ne '__RL_WIN_SHA256__') { Remove-Item $setup -Force -ErrorAction SilentlyContinue; Write-Host 'The Rubylight download did not match its published checksum, so it was not run.' -ForegroundColor Yellow; return }
     $sig = Get-AuthenticodeSignature -FilePath $setup
     if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Ramazan Kara') { Remove-Item $setup -Force -ErrorAction SilentlyContinue; Write-Host 'The Rubylight installer is not signed by its publisher, so it was not run.' -ForegroundColor Yellow; return }
-    $setupArgs = @('--quiet'); if ($ReplaceHost) { $setupArgs += '--replace-host' }
+    $setupArgs = @('--quiet'); if ($Alongside) { $setupArgs += '--side-by-side' } elseif ($ReplaceHost) { $setupArgs += '--replace-host' }
     $proc = Start-Process -FilePath $setup -ArgumentList $setupArgs -Wait -PassThru
     Remove-Item $setup -Force -ErrorAction SilentlyContinue
     switch ($proc.ExitCode) {
       0 { }
-      4 { Write-Host 'Another streaming host is on this PC. Run the command again with -ReplaceHost to switch.' -ForegroundColor Yellow; return }
+      4 { Write-Host 'Another streaming host is on this PC. Run the command again with -Alongside (keep both) or -ReplaceHost.' -ForegroundColor Yellow; return }
       5 { Write-Host 'A stream or a game is still open. Close it and run the command again.' -ForegroundColor Yellow; return }
       6 { Write-Host 'Rubylight found no graphics card with a video encoder (NVIDIA NVENC, AMD AMF or Intel Quick Sync).' -ForegroundColor Yellow; return }
       default { Write-Host ('The Rubylight installer stopped with code {0}.' -f $proc.ExitCode) -ForegroundColor Yellow; return }
@@ -1503,6 +1612,30 @@ if ($StreamHost -eq 'rubylight') {
 
 Write-Host ('3/5 Setting the {0} login (only this PC knows it)...' -f $HostLabel)
 $cfgPath = Join-Path $Dir 'agent.json'
+if ($Alongside -and $StreamHost -eq 'rubylight') {
+  # Both hosts stay installed. Sunshine remains the active one (its login and pairings are untouched); Rubylight gets its own
+  # login, is stopped, and starts only when GGGH switches to it.
+  $ex = $null
+  if (Test-Path $cfgPath) { try { $ex = Get-Content $cfgPath -Raw | ConvertFrom-Json } catch { } }
+  if (-not $ex -or -not $ex.sunshinePassword -or ($ex.streamHost -and $ex.streamHost -ne 'sunshine')) {
+    Write-Host 'Install the agent with Sunshine first (the normal command, with no extra switches), then run this one to add Rubylight beside it.' -ForegroundColor Yellow
+    return
+  }
+  $rl = $null
+  try { $rl = Get-CimInstance Win32_Service -Filter ("Name='{0}'" -f $SunshineService) -ErrorAction Stop } catch { }
+  $rlArgs = @()
+  if ($rl -and $rl.PathName -match '--config-dir\s+"([^"]+)"') { $rlArgs = @('--config-dir', $Matches[1]) } elseif ($rl -and $rl.PathName -match '--config-dir\s+(\S+)') { $rlArgs = @('--config-dir', $Matches[1]) }
+  $b2 = New-Object byte[] 18; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b2)
+  $rpass = [Convert]::ToBase64String($b2).Replace('+', 'x').Replace('/', 'y').Replace('=', '')
+  try { & $SunshineExe @rlArgs --creds 'gggh' $rpass | Out-Null } catch { Write-Host 'Could not set the Rubylight login; open its console on this PC to create one.' -ForegroundColor Yellow }
+  $obj = @{ api = $Api; token = $Token; sunshineUser = $ex.sunshineUser; sunshinePassword = $ex.sunshinePassword; streamHost = 'sunshine'; rubylightUser = 'gggh'; rubylightPassword = $rpass }
+  Set-Content -Path $cfgPath -Value ($obj | ConvertTo-Json -Compress) -Encoding ASCII
+  & icacls.exe $cfgPath /inheritance:r /grant 'SYSTEM:F' 'Administrators:F' | Out-Null
+  'sunshine' | Set-Content (Join-Path $Dir 'active-host.txt') -Encoding ASCII
+  try { Set-Service -Name $SunshineService -StartupType Manual; Stop-Service -Name $SunshineService -Force -ErrorAction SilentlyContinue } catch { }
+  Write-Host 'Rubylight is installed beside Sunshine and stopped. Sunshine is still the active host.' -ForegroundColor Green
+  Write-Host 'Switch to Rubylight from GGGH (the PC settings in the web app, or T in the terminal app). Pair it again from Nightjar or Moonlight.'
+} else {
 $user = 'gggh'
 $pass = $null
 $existing = $null
@@ -1517,6 +1650,7 @@ $json = @{ api = $Api; token = $Token; sunshineUser = $user; sunshinePassword = 
 Set-Content -Path $cfgPath -Value $json -Encoding ASCII
 & icacls.exe $cfgPath /inheritance:r /grant 'SYSTEM:F' 'Administrators:F' | Out-Null
 try { Restart-Service -Name $SunshineService -Force } catch { Write-Host ('Could not restart {0} now; it will use the login after a restart.' -f $HostLabel) -ForegroundColor Yellow }
+}
 
 Write-Host '4/5 Turning on Wake-on-LAN where the network card allows it...'
 try {

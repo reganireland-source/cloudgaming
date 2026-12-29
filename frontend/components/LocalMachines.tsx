@@ -38,6 +38,7 @@ interface LocalMachine {
     ssh?: { installed: boolean; running: boolean; port: number; user: string };
     away?: { upnp: string; webUi: string; profile: string };
     display?: { mode: LocalMode; virtual: boolean; virtualState?: string; seen?: string[] };
+    hosts?: { installed: StreamHost[]; active: StreamHost; sunshinePort: number; rubylightPort: number };
     host?: string; os?: string; uptimeHours?: number; cpuPercent?: number; ramGb?: number; ramFreeGb?: number;
     wired?: boolean; link?: string; streaming?: boolean; sunshine?: string; agentVersion?: string; platform?: "macos" | "linux";
     gpu?: { name: string; util: number; tempC: number; encoders: number; vramUsedMb: number; vramTotalMb: number; driver: string };
@@ -370,7 +371,7 @@ function SettingsPanel({ m, onChanged, busy, newToken, askToken, askRemove, runS
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [rlCmd, setRlCmd] = useState<string | null>(null);
-  const [rlReplace, setRlReplace] = useState(false);
+  const [rlMode, setRlMode] = useState<'alongside' | 'replace'>('alongside');
   const [rlBusy, setRlBusy] = useState(false);
   const [rlErr, setRlErr] = useState<string | null>(null);
   const [script, setScript] = useState('');
@@ -424,24 +425,50 @@ function SettingsPanel({ m, onChanged, busy, newToken, askToken, askRemove, runS
         {newToken ? <CopyBox text={newToken} /> : <p className="text-slate-500">The command is shown once, when the PC is added. Lost it? <button type="button" className="text-neon-cyan hover:underline" onClick={askToken}>Make a new one</button> (the old one stops working).</p>}
       </div>
 
-      {m.status?.platform !== 'macos' && (
-        <div className="space-y-2 border-t border-white/5 pt-3">
-          <p className="label">Streaming software on this PC</p>
-          <p className="text-slate-400">This PC streams with <strong>{HOST_LABEL[m.streamHost || 'sunshine']}</strong>. {m.streamHost === 'rubylight' ? 'Rubylight is installed.' : 'To try Rubylight (a Sunshine-compatible host that pairs with Nightjar), make an install command and run it on the PC.'} Rubylight is installed on the PC itself, so GGGH can't do it for you: run the command there once.</p>
-          {m.streamHost !== 'rubylight' && m.status?.platform !== 'linux' && (
-            <label className="flex items-start gap-2 text-slate-400"><input type="checkbox" className="mt-0.5" checked={rlReplace} onChange={(e) => setRlReplace(e.target.checked)} /><span>Replace Sunshine if it is installed on that PC (Rubylight keeps its settings and paired devices).</span></label>
-          )}
-          <button type="button" className="btn-neon text-xs disabled:opacity-40" disabled={rlBusy} onClick={async () => {
-            setRlBusy(true); setRlErr(null);
-            try {
-              const r = await apiFetch<{ installCommand: string; installCommandUnix: string }>(`/local-machines/${m.id}/token`, { method: 'POST', body: { streamHost: 'rubylight', replaceHost: rlReplace } });
-              setRlCmd(m.status?.platform === 'linux' ? r.installCommandUnix : r.installCommand);
-            } catch (e) { setRlErr(errText(e)); } finally { setRlBusy(false); }
-          }}>{rlBusy ? 'Making the command…' : m.streamHost === 'rubylight' ? 'Reinstall / update Rubylight' : 'Install Rubylight on this PC'}</button>
-          {rlCmd && <><CopyBox text={rlCmd} /><p className="text-slate-500">Run it in an administrator PowerShell on the PC (Linux: a terminal). It replaces this PC&rsquo;s agent login, so the command you ran before stops working.</p></>}
-          {rlErr && <p role="alert" className="text-neon-amber">⚠ {rlErr}</p>}
-        </div>
-      )}
+      {m.status?.platform !== 'macos' && (() => {
+        const hosts = m.status?.hosts;
+        const both = !!hosts && hosts.installed.includes('sunshine') && hosts.installed.includes('rubylight');
+        const active = hosts?.active || m.streamHost || 'sunshine';
+        const other: StreamHost = active === 'rubylight' ? 'sunshine' : 'rubylight';
+        const win = m.status?.platform !== 'linux';
+        return (
+          <div className="space-y-2 border-t border-white/5 pt-3">
+            <p className="label">Streaming software on this PC</p>
+            {both ? (
+              <>
+                <p className="text-slate-400">Both are installed. <strong>{HOST_LABEL[active]}</strong> is the active one; {HOST_LABEL[other]} is stopped and starts only when you switch. Only one runs at a time.</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button type="button" className="btn-neon text-xs disabled:opacity-40" disabled={!m.online || !!busy} onClick={() => {
+                    if (m.status?.streaming && !window.confirm('Someone is streaming from this PC. Switching ends the stream. Switch anyway?')) return;
+                    runCommand('host-switch', { host: other, force: !!m.status?.streaming }, `Switch to ${HOST_LABEL[other]}`);
+                  }}>Switch to {HOST_LABEL[other]}</button>
+                  {!m.online && <span className="text-slate-500">The PC must be online.</span>}
+                </div>
+                {hosts && active === 'rubylight' && hosts.rubylightPort !== 47989 && <p className="text-slate-500">Rubylight installed beside Sunshine has its own port: in Nightjar or Moonlight add this PC as <code className="font-mono text-slate-300">{m.lanIp || 'the PC’s address'}:{hosts.rubylightPort}</code>. Pair it again there: its pairings are separate from Sunshine’s.</p>}
+              </>
+            ) : (
+              <>
+                <p className="text-slate-400">This PC streams with <strong>{HOST_LABEL[m.streamHost || 'sunshine']}</strong>. {m.streamHost === 'rubylight' ? 'Rubylight is installed.' : 'To try Rubylight (a Sunshine-compatible host that pairs with Nightjar), make an install command and run it on the PC.'} Rubylight is installed on the PC itself, so GGGH can&rsquo;t do it for you: run the command there once.</p>
+                {m.streamHost !== 'rubylight' && win && (
+                  <div className="space-y-1 text-slate-400" role="radiogroup" aria-label="How to add Rubylight">
+                    <label className="flex items-start gap-2"><input type="radio" name={`rl-${m.id}`} className="mt-0.5" checked={rlMode === 'alongside'} onChange={() => setRlMode('alongside')} /><span><strong>Keep Sunshine and add Rubylight</strong> (recommended): switch between them from here. Sunshine stays the active one until you switch. Rubylight starts with fresh pairings.</span></label>
+                    <label className="flex items-start gap-2"><input type="radio" name={`rl-${m.id}`} className="mt-0.5" checked={rlMode === 'replace'} onChange={() => setRlMode('replace')} /><span><strong>Replace Sunshine</strong>: Rubylight takes over its settings and paired devices; Sunshine is removed.</span></label>
+                  </div>
+                )}
+                <button type="button" className="btn-neon text-xs disabled:opacity-40" disabled={rlBusy} onClick={async () => {
+                  setRlBusy(true); setRlErr(null);
+                  try {
+                    const r = await apiFetch<{ installCommand: string; installCommandUnix: string }>(`/local-machines/${m.id}/token`, { method: 'POST', body: { streamHost: 'rubylight', replaceHost: rlMode === 'replace', alongside: rlMode === 'alongside' && m.streamHost !== 'rubylight' && win } });
+                    setRlCmd(m.status?.platform === 'linux' ? r.installCommandUnix : r.installCommand);
+                  } catch (e) { setRlErr(errText(e)); } finally { setRlBusy(false); }
+                }}>{rlBusy ? 'Making the command…' : m.streamHost === 'rubylight' ? 'Reinstall / update Rubylight' : 'Install Rubylight on this PC'}</button>
+                {rlCmd && <><CopyBox text={rlCmd} /><p className="text-slate-500">Run it in an administrator PowerShell on the PC (Linux: a terminal). It replaces this PC&rsquo;s agent login, so the command you ran before stops working.{rlMode === 'alongside' && m.streamHost !== 'rubylight' && win ? ' Sunshine must already be installed with the agent (the normal command).' : ''}</p></>}
+                {rlErr && <p role="alert" className="text-neon-amber">⚠ {rlErr}</p>}
+              </>
+            )}
+          </div>
+        );
+      })()}
 
       <div className="space-y-2 border-t border-white/5 pt-3">
         <p className="label">Virtual display (for Headless mode)</p>

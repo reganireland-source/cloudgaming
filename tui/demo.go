@@ -475,7 +475,7 @@ func (d *DemoBackend) LocalMachines() ([]LocalMachine, error) {
 		mode = "mirror"
 	}
 	return []LocalMachine{{ID: "l-demo-1", Name: "Big Gaming PC", LanIP: "192.168.1.157", Mac: "AA:BB:CC:DD:EE:FF", DisplayMode: mode, Online: true, LastSeenAt: time.Now().UTC().Format(time.RFC3339),
-		Status: map[string]any{"sunshine": "Running", "streaming": false, "display": map[string]any{"mode": "mirror", "virtual": true}, "wired": true, "link": "1000 Mbit/s", "gpu": map[string]any{"name": "RTX 4070", "util": 1.0, "tempC": 51.0}}}}, nil
+		Status: map[string]any{"sunshine": "Running", "streaming": false, "hosts": map[string]any{"installed": []any{"sunshine", "rubylight"}, "active": "sunshine", "sunshinePort": float64(47989), "rubylightPort": float64(48589)}, "display": map[string]any{"mode": "mirror", "virtual": true}, "wired": true, "link": "1000 Mbit/s", "gpu": map[string]any{"name": "RTX 4070", "util": 1.0, "tempC": 51.0}}}}, nil
 }
 
 func (d *DemoBackend) LocalCommand(id, kind string, args map[string]any, waitSec int) (bool, string, error) {
@@ -484,6 +484,9 @@ func (d *DemoBackend) LocalCommand(id, kind string, args map[string]any, waitSec
 		return true, "Headless: the PC's screens are off and a virtual display is on.", nil
 	case "display-restore":
 		return true, "The PC's own screens are back on.", nil
+	case "host-switch":
+		h, _ := args["host"].(string)
+		return true, "Demo: " + hostName(h) + " is now the active streaming host.", nil
 	}
 	return true, "Done.", nil
 }

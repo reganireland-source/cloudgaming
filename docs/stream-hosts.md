@@ -85,3 +85,21 @@ The new Sunshine machine never became healthy. On the container's first start so
 - Telemetry for Rubylight (a log parser for its format).
 - Rubylight on AWS, Azure, Oracle (only Google was tried), and on T4/A10G GPUs (only L4).
 - `internet_play` (Nightjar finding the machine without open ports) was not tried; GGGH opens the ports in the cloud firewall as it does for Sunshine.
+
+## Both hosts on one Windows PC (side by side)
+
+Added with agent v25. Rubylight's own installer supports `--side-by-side`: it keeps Sunshine, runs as `RubylightService`
+with its own base port (48589, or the next free range) and fresh settings, so devices pair with it again. GGGH uses that.
+
+- **Install:** the PC's Settings in the web app offers "Keep Sunshine and add Rubylight" (installer switch `-Alongside`) or
+  "Replace Sunshine" (`-ReplaceHost`, which imports Sunshine's settings and pairings). `-Alongside` needs the agent to be
+  installed with Sunshine first; it leaves Sunshine active, stops Rubylight and sets it to start by hand.
+- **Switch:** `host-switch {host, force?}` (web: Switch to ..., TUI: `T`). The agent stops the other host and sets it to start by
+  hand, starts the new one and sets it to start with Windows, and records the choice in `C:\ProgramData\GGGH\active-host.txt`.
+  It refuses during a stream unless `force`; if the new host does not start, the old one is started again.
+- **Ports and logins:** the agent reads Rubylight's base port and profile folder from its service and `sunshine.conf`, calls the
+  active host's admin API on base + 1, and keeps a separate login for each host in `agent.json` (`rubylightUser`,
+  `rubylightPassword`). The status carries `hosts: {installed, active, sunshinePort, rubylightPort}`.
+- **Clients:** Rubylight beside Sunshine is reached as `<PC address>:<its port>`; Nightjar 8.1.2 and later also finds it by itself.
+- **Not verified on a real PC:** the profile folder and port discovery, and the switch itself, have been run only against
+  simulated services. If the profile folder cannot be found the agent falls back to Rubylight's usual folder.

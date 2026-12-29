@@ -169,3 +169,34 @@ func TestHostIsASeparateChoiceKeptOnTheAccount(t *testing.T) {
 		t.Fatal("W again should go back to Sunshine")
 	}
 }
+
+func TestSwitchHostOnAPCWithBothInstalled(t *testing.T) {
+	h := newHarness(t, 140, 46)
+	h.m.authed = true
+	h.exec(h.m.afterLogin())
+	h.poll()
+	for i := 0; i < 3; i++ {
+		h.key("down") // past the cloud machines
+	}
+	h.poll()
+	if h.m.selectedLocal() == nil {
+		t.Fatal("expected a local PC")
+	}
+	h.key("T")
+	if h.m.prompt == nil || !strings.Contains(h.m.prompt.title, "Switch") || !strings.Contains(h.m.prompt.title, "Rubylight") {
+		t.Fatalf("T should offer to switch to Rubylight: %+v", h.m.prompt)
+	}
+	h.key("y")
+	h.poll()
+	if !strings.Contains(h.m.notice, "Rubylight") {
+		t.Fatalf("the notice should say Rubylight is now active: %q", h.m.notice)
+	}
+	// the admin page follows the active host's port
+	lp := &LocalMachine{Status: map[string]any{"hosts": map[string]any{"installed": []any{"sunshine", "rubylight"}, "active": "rubylight", "rubylightPort": float64(48589)}}}
+	if adminPort(lp) != 48590 {
+		t.Fatalf("Rubylight beside Sunshine has its console one port above its base: %d", adminPort(lp))
+	}
+	if adminPort(&LocalMachine{}) != 47990 {
+		t.Fatal("the usual admin port is 47990")
+	}
+}

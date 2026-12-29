@@ -227,6 +227,67 @@ func (m *model) nightjarApp() string {
 	return "Desktop"
 }
 
+// localHosts reads what the agent reports about the streaming software on a PC: what is installed, which one is on.
+func localHosts(lp *LocalMachine) (installed []string, active string, rubylightPort int) {
+	h, _ := lp.Status["hosts"].(map[string]any)
+	if h == nil {
+		return nil, "", 0
+	}
+	if l, ok := h["installed"].([]any); ok {
+		for _, x := range l {
+			if v, ok := x.(string); ok {
+				installed = append(installed, v)
+			}
+		}
+	}
+	active, _ = h["active"].(string)
+	if f, ok := h["rubylightPort"].(float64); ok {
+		rubylightPort = int(f)
+	}
+	return
+}
+
+// adminPort: where the active host's admin page is on that PC (Rubylight beside Sunshine has its own port).
+func adminPort(lp *LocalMachine) int {
+	if _, active, rp := localHosts(lp); active == hostRubylight && rp > 0 {
+		return rp + 1
+	}
+	return 47990
+}
+
+// switchHost: "T" on one of your own PCs that has both Sunshine and Rubylight: turn the other one on (the agent does it).
+func (m *model) switchHost(lp *LocalMachine) tea.Cmd {
+	if !lp.Online {
+		m.setNotice(lp.Name+" is offline.", true)
+		return nil
+	}
+	installed, active, _ := localHosts(lp)
+	if len(installed) < 2 {
+		m.setNotice("Only one streaming host is on "+lp.Name+", so there is nothing to switch. Web app: the PC's Settings, Install Rubylight, keep Sunshine.", true)
+		return nil
+	}
+	target := hostRubylight
+	if active == hostRubylight {
+		target = hostSunshine
+	}
+	be, id, name := m.be, lp.ID, lp.Name
+	return m.confirm("Switch "+name+" to "+hostName(target)+"?",
+		hostName(active)+" is stopped and "+hostName(target)+" starts; only one runs at a time. A stream in progress ends. If "+hostName(target)+" doesn't come up, "+hostName(active)+" is started again.", false,
+		func(m *model, _ string) tea.Cmd {
+			m.setNotice("Asking "+name+" to switch to "+hostName(target)+"…", false)
+			return func() tea.Msg {
+				ok, msg, err := be.LocalCommand(id, "host-switch", map[string]any{"host": target, "force": true}, 90)
+				if err != nil {
+					return moonlightDoneMsg{"Switch host", "", err}
+				}
+				if !ok {
+					return moonlightDoneMsg{"Switch host", msg, fmt.Errorf("the PC said no")}
+				}
+				return screensBackMsg{name, msg}
+			}
+		})
+}
+
 // comboText: how well this machine's software works with the app chosen (short; the web has the long notes).
 func comboText(host, client string) string {
 	switch {
