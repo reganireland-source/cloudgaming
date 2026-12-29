@@ -71,6 +71,7 @@ export default function LaunchMachineModal({ onClose, onLaunched, preset }: { on
   const [spot, setSpot] = useState(false);
   const [bigScreen, setBigScreen] = useState(false); // EXPERIMENTAL GRID driver
   const [addons, setAddons] = useState<AddonChoice>({});
+  const [rubylight, setRubylight] = useState(false); // PREVIEW: Rubylight instead of Sunshine (Google Cloud only)
   // "What is this machine for?": sets size requirements, disk and add-ons; all stay editable.
   const [purposeId, setPurposeId] = useState('');
   const [intensity, setIntensity] = useState<Intensity>('standard');
@@ -203,7 +204,7 @@ export default function LaunchMachineModal({ onClose, onLaunched, preset }: { on
     try {
       const res = await apiFetch<{ machineId: string; operationId: string }>('/machines', {
         method: 'POST',
-        body: { provider, region, shapeId, diskSizeGb: diskGb, spot, gameTitle: game || undefined, quality, autoStopMinutes: autoStop, autoShelveDays: autoShelve || null, bigScreen: bigScreen && bigOk, nickname: nickname.trim() || undefined, addons: addonsBody(addons) },
+        body: { provider, region, shapeId, diskSizeGb: diskGb, spot, gameTitle: game || undefined, quality, autoStopMinutes: autoStop, autoShelveDays: autoShelve || null, bigScreen: bigScreen && bigOk, nickname: nickname.trim() || undefined, addons: addonsBody(addons), ...(rubylight && provider === 'gcp' ? { streamHost: 'rubylight' } : {}) },
       });
       setOperationId(res.operationId);
       onLaunched(); // show the new "creating" machine in the list straight away
@@ -392,6 +393,20 @@ export default function LaunchMachineModal({ onClose, onLaunched, preset }: { on
                         <span className="block text-xs text-slate-500 mt-0.5">
                           Installs NVIDIA&apos;s GRID (virtual workstation) driver instead of the standard one. {current.bigScreen.note}
                           {bigOk && ' Not tested end to end yet — if setup fails, launch again without it. Bigger screens need more GPU power and data.'}
+                        </span>
+                      </span>
+                    </label>
+                  )}
+
+                  {/* Streaming software (preview): Google Cloud only so far */}
+                  {provider === 'gcp' && (
+                    <label className="flex items-start gap-3 text-sm rounded border p-3 text-slate-300 border-neon-cyan/30 cursor-pointer">
+                      <input type="checkbox" className="mt-1" checked={rubylight} onChange={(e) => setRubylight(e.target.checked)} />
+                      <span>
+                        <span className="text-neon-cyan">Use Rubylight instead of Sunshine</span> <span className="text-slate-500">(preview)</span>
+                        <span className="block text-xs text-slate-500 mt-1">
+                          A Sunshine-compatible streaming host, tried here on a Google L4 machine. It pairs with <strong>Nightjar</strong> (not Moonlight) from outside the
+                          machine&apos;s network, and the Moonlight Web (browser) player is not set up for it. Not tested with a real client stream yet. Leave off for the usual Sunshine.
                         </span>
                       </span>
                     </label>

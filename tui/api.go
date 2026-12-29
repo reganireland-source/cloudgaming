@@ -426,6 +426,8 @@ type Backend interface {
 	Invoices(refresh bool) ([]CloudInvoices, error)
 	RegionAccess(refresh bool) (*RegionAccessResp, error)
 	// asking a cloud for more quota, and following the request (see quota.go)
+	StreamSettings() (*StreamSettings, error)
+	SetStreamClient(client string) (*StreamSettings, error)
 	QuotaRequests(provider string) (*QuotaReqs, error)
 	QuotaPreview(provider, region, key string, want int) (*QuotaPreview, error)
 	QuotaSend(provider, region, key string, want int, reason string) (*QuotaReq, error)

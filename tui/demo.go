@@ -17,6 +17,7 @@ type DemoBackend struct {
 	nextOp    int
 	localMode string // the demo PC's saved default: mirror or headless
 	quota     []QuotaReq
+	client    string // the app the demo account plays on
 }
 
 type demoMachine struct {
@@ -377,7 +378,11 @@ func (d *DemoBackend) Act(id, action string, body map[string]any) (map[string]an
 		return map[string]any{"operationId": o.ID}, nil
 	case "pair":
 		o := d.addOp(m.ID, m.Provider, action, "Pair Moonlight with "+m.IP, "running", 0, []demoStep{{0, "info", "Waiting for Moonlight to ask for the PIN…"}, {8 * time.Second, "success", "Paired."}})
-		return map[string]any{"operationId": o.ID, "pin": "4821", "host": m.IP}, nil
+		pin := "4821"
+		if v, ok := body["pin"].(string); ok && v != "" { // Nightjar showed its own PIN
+			pin = v
+		}
+		return map[string]any{"operationId": o.ID, "pin": pin, "host": m.IP}, nil
 	case "nickname":
 		if s, ok := body["nickname"].(string); ok && s != "" {
 			m.Nickname = s

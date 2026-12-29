@@ -150,6 +150,10 @@ func (m *model) onBrewDone(msg brewDoneMsg) tea.Cmd {
 
 // offerPair: after GGGH has picked a PIN, run `moonlight pair` here (GGGH types the PIN into Sunshine).
 func (m *model) offerPair(host, pin string) tea.Cmd {
+	if m.usingNightjar() { // Nightjar showed the PIN: GGGH is entering it on the machine's host now
+		m.setNotice("Entering PIN "+pin+" on the machine's streaming host (up to 3 minutes). Start pairing in Nightjar now if you haven't.", false)
+		return nil
+	}
 	base := moonlightBase()
 	cmd := commandLine(base, []string{"pair", host, "--pin", pin})
 	if m.demo {
@@ -293,6 +297,9 @@ func (m *model) startStreamPicker(s *Machine) tea.Cmd {
 		m.setNotice("This machine has no address yet.", true)
 		return nil
 	}
+	if m.usingNightjar() {
+		return m.startNightjar(s.Name())
+	}
 	if moonlightBase() == nil && !m.demo {
 		return m.installMoonlight("")
 	}
@@ -305,6 +312,10 @@ func (m *model) copyStreamCommand(s *Machine) {
 	host := m.streamHost(s)
 	if host == "" {
 		m.setNotice("This machine has no address yet.", true)
+		return
+	}
+	if m.usingNightjar() {
+		m.copyNightjarCommand(s.Name())
 		return
 	}
 	p := newMLPanel(m, s, host)
@@ -327,7 +338,11 @@ func (m *model) localReady(p *LocalMachine) bool {
 		return false
 	}
 	if v, ok := p.Status["sunshine"].(string); ok && strings.EqualFold(v, "NotInstalled") {
-		m.setNotice("Sunshine isn't installed on "+p.Name+": install it there first (it streams the PC).", true)
+		host := "Sunshine"
+		if h, _ := p.Status["streamHost"].(string); h == "rubylight" {
+			host = "Rubylight"
+		}
+		m.setNotice(host+" isn't installed on "+p.Name+": install it there first (it streams the PC).", true)
 		return false
 	}
 	return true
@@ -338,6 +353,9 @@ func (m *model) startLocalStream(p *LocalMachine) tea.Cmd {
 	if !m.localReady(p) {
 		return nil
 	}
+	if m.usingNightjar() {
+		return m.startNightjar(p.Name)
+	}
 	if moonlightBase() == nil && !m.demo {
 		return m.installMoonlight("")
 	}
@@ -347,6 +365,10 @@ func (m *model) startLocalStream(p *LocalMachine) tea.Cmd {
 
 func (m *model) copyLocalStreamCommand(p *LocalMachine) {
 	if !m.localReady(p) {
+		return
+	}
+	if m.usingNightjar() {
+		m.copyNightjarCommand(p.Name)
 		return
 	}
 	pn := newMLPanelFor(m, p.Name, localHost(p), "high", false, p)

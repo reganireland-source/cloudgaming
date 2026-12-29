@@ -20,6 +20,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiFetch, type ApiError } from '@/lib/auth';
 import { SCREENS, detectScreen, detectAllScreens, canListScreens, fitResolution, type AttachedScreen } from '@/lib/screens';
 import LocalDiagnose from '@/components/LocalDiagnose';
+import { StreamClientPicker, NightjarPair, NightjarLaunch, useStreamClient } from '@/components/StreamClient';
+import { CLIENT_LABEL, HOST_LABEL, type StreamHost } from '@/lib/streamClient';
 import { sshAlias, sshSetupCommand } from '@/lib/sshHelper';
 import {
   CONNECTIONS, LOCAL_APPS, buildCheckScript, buildLaunchScript, saveAndRunCommand, localBitrateKbps, pairCommand, plainStreamCommand,
@@ -30,6 +32,7 @@ interface LocalMachine {
   id: string; name: string; lanIp: string | null; mac: string | null;
   online: boolean; lastSeenAt: string | null; scriptEnabled: boolean; displayMode: LocalMode;
   wanHost: string | null; awayOk: boolean; awayCheckedAt: string | null; sshEnabled: boolean;
+  streamHost?: StreamHost;
   status: {
     publicIp?: string; myIp?: string;
     ssh?: { installed: boolean; running: boolean; port: number; user: string };
@@ -93,6 +96,9 @@ function LocalCard({ m, onChanged }: { m: LocalMachine; onChanged: () => void })
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<'sleep' | 'restart' | 'shutdown' | 'remove' | 'token' | null>(null);
+  const { client } = useStreamClient();
+  const hostLabel = HOST_LABEL[m.streamHost || 'sunshine'];
+  const [askPin, setAskPin] = useState(false);
   const [pair, setPair] = useState<{ pin: string; host: string | null; status: string; result: string | null } | null>(null);
   const [newToken, setNewToken] = useState<string | null>(null);
   const [panel, setPanel] = useState<'launch' | 'diagnose' | 'settings' | 'log' | null>(null);
@@ -108,10 +114,10 @@ function LocalCard({ m, onChanged }: { m: LocalMachine; onChanged: () => void })
     } catch (e) { setNote({ ok: false, text: errText(e) }); } finally { setBusy(null); setConfirm(null); }
   };
 
-  const startPairing = async () => {
-    setBusy('pair'); setNote(null);
+  const startPairing = async (pin?: string) => {
+    setBusy('pair'); setNote(null); setAskPin(false);
     try {
-      const r = await apiFetch<{ commandId: string; pin: string; host: string | null }>(`/local-machines/${m.id}/pair`, { method: 'POST' });
+      const r = await apiFetch<{ commandId: string; pin: string; host: string | null }>(`/local-machines/${m.id}/pair`, { method: 'POST', body: pin ? { pin } : undefined });
       setPair({ pin: r.pin, host: r.host, status: 'sent', result: null });
       const done = await followCommand(m.id, r.commandId, (c) => setPair((p) => (p ? { ...p, status: c.status, result: c.result } : p)), stop);
       if (done?.status === 'done') onChanged();
@@ -124,7 +130,7 @@ function LocalCard({ m, onChanged }: { m: LocalMachine; onChanged: () => void })
   };
   const rotate = async () => {
     setBusy('token');
-    try { const r = await apiFetch<{ installCommand: string; installCommandUnix: string }>(`/local-machines/${m.id}/token`, { method: 'POST' }); setNewToken(m.status?.platform === 'macos' || m.status?.platform === 'linux' ? r.installCommandUnix : r.installCommand); setConfirm(null); }
+    try { const r = await apiFetch<{ installCommand: string; installCommandUnix: string }>(`/local-machines/${m.id}/token`, { method: 'POST', body: m.streamHost === 'rubylight' ? { streamHost: 'rubylight' } : undefined }); setNewToken(m.status?.platform === 'macos' || m.status?.platform === 'linux' ? r.installCommandUnix : r.installCommand); setConfirm(null); }
     catch (e) { setNote({ ok: false, text: errText(e) }); } finally { setBusy(null); }
   };
 
@@ -145,7 +151,7 @@ function LocalCard({ m, onChanged }: { m: LocalMachine; onChanged: () => void })
           {st?.gpu && <Stat label="GPU">{st.gpu.name.replace('NVIDIA GeForce ', '')} · {st.gpu.util}% · {st.gpu.tempC}°C</Stat>}
           {st?.cpuPercent != null && <Stat label="CPU">{st.cpuPercent}%</Stat>}
           {st?.ramGb != null && <Stat label="Memory">{(st.ramGb - (st.ramFreeGb || 0)).toFixed(1)}/{st.ramGb} GB</Stat>}
-          <Stat label="Sunshine"><span className={st?.sunshine === 'Running' ? 'text-neon-lime' : 'text-neon-amber'}>{st?.sunshine === 'NotInstalled' ? 'not installed' : (st?.sunshine || '—').toLowerCase()}</span></Stat>
+          <Stat label={hostLabel}><span className={st?.sunshine === 'Running' ? 'text-neon-lime' : 'text-neon-amber'}>{st?.sunshine === 'NotInstalled' ? 'not installed' : (st?.sunshine || '—').toLowerCase()}</span></Stat>
           {st?.display && <Stat label="Screens">{st.display.mode === 'headless' ? <span className="text-neon-cyan">headless · virtual display</span> : 'mirror · own screens on'}{!st.display.virtual && <span className="text-slate-500"> · no virtual display yet</span>}</Stat>}
           {st?.agentVersion && <Stat label="Agent">v{st.agentVersion} <span className="text-slate-500">updates itself</span></Stat>}
           {st?.uptimeHours != null && <Stat label="Up for">{st.uptimeHours < 48 ? `${st.uptimeHours} h` : `${Math.round(st.uptimeHours / 24)} days`}</Stat>}
@@ -156,8 +162,8 @@ function LocalCard({ m, onChanged }: { m: LocalMachine; onChanged: () => void })
       {!m.lastSeenAt && <p className="text-xs text-neon-amber">Not connected yet — run the install command on the PC (see “Settings”).</p>}
 
       <div className="flex flex-wrap gap-2">
-        <button type="button" className={btn} disabled={off || !!busy} onClick={startPairing}>Pair Moonlight</button>
-        <button type="button" className={btn} disabled={off || !!busy} onClick={() => send('sunshine-restart', undefined, 'Restart Sunshine')}>Restart Sunshine</button>
+        <button type="button" className={btn} disabled={off || !!busy} onClick={() => (client === 'nightjar' ? setAskPin((v) => !v) : startPairing())}>Pair {CLIENT_LABEL[client]}</button>
+        <button type="button" className={btn} disabled={off || !!busy} onClick={() => send('sunshine-restart', undefined, `Restart ${hostLabel}`)}>Restart {hostLabel}</button>
         <button type="button" className={btn} disabled={off || !!busy} onClick={() => send('refresh')}>Refresh</button>
         {st?.display?.mode === 'headless' && <button type="button" className={btn} disabled={off || !!busy} onClick={() => send('display-restore', undefined, 'Screens back on')}>Screens back on</button>}
         <button type="button" className="btn-neon text-xs disabled:opacity-40" disabled={off || !!busy} onClick={() => setConfirm('sleep')}>Sleep</button>
@@ -179,14 +185,21 @@ function LocalCard({ m, onChanged }: { m: LocalMachine; onChanged: () => void })
         </div>
       )}
 
+      {askPin && client === 'nightjar' && !pair && (
+        <div className="rounded border border-neon-cyan/30 p-3"><NightjarPair address={m.lanIp || ''} hostLabel={hostLabel} busy={!!busy} onSend={(pin) => startPairing(pin)} /></div>
+      )}
       {pair && (
         <div className={`rounded border p-3 text-xs space-y-2 ${pair.status === 'done' ? 'border-neon-lime/40' : pair.status === 'failed' || pair.status === 'expired' ? 'border-neon-pink/40' : 'border-neon-cyan/30'}`}>
           {pair.status === 'done' ? <p className="text-neon-lime">✓ {pair.result}</p>
-            : pair.status === 'failed' || pair.status === 'expired' ? <p className="text-neon-pink">{pair.result || 'Pairing didn’t finish.'} Press “Pair Moonlight” for a fresh PIN.</p>
+            : pair.status === 'failed' || pair.status === 'expired' ? <p className="text-neon-pink">{pair.result || 'Pairing didn’t finish.'} Press “Pair {CLIENT_LABEL[client]}” to try again.</p>
             : <>
-              <p className="text-slate-200">Run this on the device you stream to (within about 2 minutes). The PC enters the PIN into Sunshine by itself.</p>
-              <CopyBox text={pairCommand(detectOS(), pair.host || m.lanIp || '<the PC’s address>', pair.pin)} />
-              <p className="text-slate-500 animate-pulse">Waiting for Moonlight to start pairing…</p>
+              {client === 'nightjar'
+                ? <p className="text-slate-200">Start pairing in Nightjar now if you haven’t (Add PC, then Pair). The PC is entering PIN {pair.pin} into {hostLabel}.</p>
+                : <>
+                  <p className="text-slate-200">Run this on the device you stream to (within about 2 minutes). The PC enters the PIN into {hostLabel} by itself.</p>
+                  <CopyBox text={pairCommand(detectOS(), pair.host || m.lanIp || '<the PC’s address>', pair.pin)} />
+                </>}
+              <p className="text-slate-500 animate-pulse">Waiting for {CLIENT_LABEL[client]} to start pairing…</p>
             </>}
         </div>
       )}
@@ -228,6 +241,7 @@ function LocalCard({ m, onChanged }: { m: LocalMachine; onChanged: () => void })
 }
 
 function LaunchPanel({ m }: { m: LocalMachine }) {
+  const { client } = useStreamClient();
   const [info, setInfo] = useState<{ launcherToken: string; lanIp: string | null; mac: string | null; api: string } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => { apiFetch<NonNullable<typeof info>>(`/local-machines/${m.id}/launcher`).then(setInfo).catch((e) => setErr(errText(e))); }, [m.id, m.lanIp, m.mac]);
@@ -275,6 +289,7 @@ function LaunchPanel({ m }: { m: LocalMachine }) {
   const script = useMemo(() => (launch ? buildLaunchScript(launch) : ''), [launch ? JSON.stringify(launch) : '']); // eslint-disable-line react-hooks/exhaustive-deps
 
   const sel = 'input-neon px-2 py-1 text-xs';
+  if (client === 'nightjar') return <NightjarLaunch os={os} pcName={m.name} app={app} apps={LOCAL_APPS} onApp={setApp} copyBox={(t) => <CopyBox text={t} />} />;
   if (err) return <p className="text-xs text-neon-amber">⚠ {err}</p>;
   if (!host || !launch) return <p className="text-xs text-slate-500">{host ? 'Loading…' : 'Waiting for the PC to report its address (it connects within a few seconds of the install command finishing).'}</p>;
   return (
@@ -545,6 +560,8 @@ export default function LocalMachines() {
   const [saving, setSaving] = useState(false);
   const [formErr, setFormErr] = useState<string | null>(null);
   const [pcOs, setPcOs] = useState<PcOs>('windows');
+  const [streamHost, setStreamHost] = useState<StreamHost>('sunshine');
+  const [replaceHost, setReplaceHost] = useState(false);
   const [created, setCreated] = useState<{ id: string; name: string; os: PcOs; installCommand: string } | null>(null);
 
   const load = useCallback(() => {
@@ -556,7 +573,7 @@ export default function LocalMachines() {
   const add = async () => {
     setSaving(true); setFormErr(null);
     try {
-      const r = await apiFetch<{ machine: LocalMachine; installCommand: string; installCommandUnix: string }>('/local-machines', { method: 'POST', body: { name, mac: mac || undefined } });
+      const r = await apiFetch<{ machine: LocalMachine; installCommand: string; installCommandUnix: string }>('/local-machines', { method: 'POST', body: { name, mac: mac || undefined, ...(streamHost === 'rubylight' ? { streamHost, replaceHost } : {}) } });
       setCreated({ id: r.machine.id, name: r.machine.name, os: pcOs, installCommand: pcOs === 'windows' ? r.installCommand : r.installCommandUnix });
       setAdding(false); setName(''); setMac(''); load();
     } catch (e) { setFormErr(errText(e)); } finally { setSaving(false); }
@@ -576,6 +593,8 @@ export default function LocalMachines() {
         )}
       </div>
 
+      <StreamClientPicker os={detectOs()} />
+
       {loadError && <p className="text-xs text-neon-amber">⚠ {loadError} {loadError.includes('404') || /relation|redeploy/i.test(loadError) ? '' : 'If the app was just updated, redeploy the backend.'}</p>}
 
       {adding && (
@@ -586,6 +605,18 @@ export default function LocalMachines() {
               <button key={o} type="button" role="radio" aria-checked={pcOs === o} className={`px-3 py-1 rounded border ${pcOs === o ? 'border-neon-cyan text-neon-cyan' : 'border-white/10 text-slate-400 hover:text-slate-200'}`} onClick={() => setPcOs(o)}>{OS_LABEL[o]}</button>
             ))}
           </div>
+          <div className="space-y-1" role="radiogroup" aria-label="Streaming software on that computer">
+            <span className="label">Streaming software on it</span>
+            <div className="flex gap-2">
+              {(['sunshine', 'rubylight'] as StreamHost[]).map((h) => (
+                <button key={h} type="button" role="radio" aria-checked={streamHost === h} className={`px-3 py-1 rounded border ${streamHost === h ? 'border-neon-cyan text-neon-cyan' : 'border-white/10 text-slate-400 hover:text-slate-200'}`} onClick={() => setStreamHost(h)}>{HOST_LABEL[h]}{h === 'sunshine' ? ' (default)' : ''}</button>
+              ))}
+            </div>
+            {streamHost === 'rubylight' && <>
+              <p className="text-slate-500">Rubylight is a Sunshine-compatible host (same ports and admin page) with its own encoder and virtual display. It runs on Windows and on Linux with a desktop and PipeWire (GGGH installs it on Debian and Ubuntu), not on a Mac. GGGH installs one pinned, checksum- and signature-checked release.</p>
+              {pcOs === 'windows' && <label className="flex items-start gap-2 text-slate-400"><input type="checkbox" className="mt-0.5" checked={replaceHost} onChange={(e) => setReplaceHost(e.target.checked)} /><span>Replace Sunshine if it is already on that PC (Rubylight keeps its settings and paired devices; only tick this if Sunshine is installed there).</span></label>}
+            </>}
+          </div>
           {pcOs !== 'windows' && <p className="text-slate-500">Run the install command in a terminal <em>on that computer</em> (a browser can't install software). It needs your password once (sudo). Not on that computer right now? Add it here and run the command there later.</p>}
           <div className="grid sm:grid-cols-2 gap-3">
             <label className="space-y-1"><span className="label">Name</span><input className="input-neon px-2 py-1 text-xs w-full" value={name} maxLength={40} placeholder="Gaming PC" onChange={(e) => setName(e.target.value)} /></label>
@@ -593,7 +624,7 @@ export default function LocalMachines() {
           </div>
           {formErr && <p className="text-neon-amber">⚠ {formErr}</p>}
           <div className="flex gap-2">
-            <button type="button" className="btn-neon text-xs disabled:opacity-40" disabled={!name.trim() || saving} onClick={add}>{saving ? 'Adding…' : 'Add it'}</button>
+            <button type="button" className="btn-neon text-xs disabled:opacity-40" disabled={!name.trim() || saving || (pcOs === 'macos' && streamHost === 'rubylight')} onClick={add}>{saving ? 'Adding…' : 'Add it'}</button>
             <button type="button" className="text-slate-400 hover:text-slate-200 px-2" onClick={() => { setAdding(false); setFormErr(null); }}>Cancel</button>
           </div>
         </div>
@@ -606,7 +637,7 @@ export default function LocalMachines() {
             : <>
               <p className="text-slate-100"><strong>Now connect {created.name}.</strong> {created.os === 'windows'
                 ? <>On the PC (Windows 11): right-click Start → <strong>Terminal (Admin)</strong>, paste this and press Enter.</>
-                : <>On the {OS_LABEL[created.os]} computer: open <strong>Terminal</strong>, paste this and press Enter (it asks for your password).</>} It installs Sunshine if needed and starts the agent.</p>
+                : <>On the {OS_LABEL[created.os]} computer: open <strong>Terminal</strong>, paste this and press Enter (it asks for your password).</>} It installs {streamHost === 'rubylight' ? 'Rubylight' : 'Sunshine'} if needed and starts the agent.</p>
               <CopyBox text={created.installCommand} />
               <p className="text-slate-500">Shown only now: it holds a private key for this PC. This panel updates by itself when the PC connects.</p>
               <p className="text-slate-500 animate-pulse">Waiting for the PC to connect…</p>

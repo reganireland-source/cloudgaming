@@ -227,6 +227,7 @@ router.post('/', async (req: Request, res: Response) => {
       bigScreen: bigScreen === true, // experimental GRID driver (screens up to 4096×2160)
       nickname: typeof req.body?.nickname === 'string' ? req.body.nickname : undefined,
       addons: req.body?.addons,
+      streamHost: req.body?.streamHost, // "rubylight" = preview (Google Cloud only); anything else = Sunshine
     });
     res.status(202).json(started);
   } catch (error) {
@@ -401,7 +402,9 @@ router.get('/:id/connection', async (req: Request, res: Response) => {
 /** POST /api/machines/:id/pair — one-click Moonlight pairing (see MachineService.pair). */
 router.post('/:id/pair', async (req: Request, res: Response) => {
   try {
-    res.status(202).json(await MachineService.pair(req.userId!, req.params.id));
+    const pin = typeof req.body?.pin === 'string' && /^\d{4}$/.test(req.body.pin) ? req.body.pin : undefined;
+    if (req.body?.pin !== undefined && !pin) return res.status(400).json({ error: 'The PIN is four digits.' });
+    res.status(202).json(await MachineService.pair(req.userId!, req.params.id, pin));
   } catch (error) {
     sendRouteError(res, error, 'Failed to start pairing');
   }

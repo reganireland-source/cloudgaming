@@ -555,6 +555,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.infraErr = ""
 		m.catalog = msg.c
 		return m, nil
+	case clientMsg:
+		return m, m.onClient(msg)
 	case quotaReqsMsg:
 		m.inflight["qreq:"+msg.provider] = false
 		if msg.err != nil {
@@ -626,7 +628,7 @@ func (m *model) signedOut() tea.Cmd {
 }
 
 func (m *model) afterLogin() tea.Cmd {
-	return tea.Batch(m.cmdMachines(), m.cmdStatus(), m.cmdSpend(), m.cmdOps(""), m.cmdOptions())
+	return tea.Batch(m.cmdMachines(), m.cmdStatus(), m.cmdSpend(), m.cmdOps(""), m.cmdOptions(), m.cmdClient())
 }
 
 func (m *model) onMachines(msg machinesMsg) tea.Cmd {
@@ -877,6 +879,8 @@ func (m *model) onKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.last["inv"] = time.Time{}
 		m.last["catalog"] = time.Time{}
 		return m, nil
+	case "N":
+		return m, m.toggleClient()
 	case "n":
 		return m, m.openWizard()
 	case "P":
@@ -1016,6 +1020,9 @@ func (m *model) machinesKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		case "p":
 			if m.localReady(lp) {
+				if m.usingNightjar() {
+					return m, m.pairLocalNightjar(lp)
+				}
 				return m, m.pairLocal(lp.Name, localHost(lp))
 			}
 			return m, nil
@@ -1146,7 +1153,7 @@ func (m *model) machinesKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "p":
 		if s != nil && s.Status == "running" {
-			return m, m.whenReady(s, "Pair", func(m *model, s *Machine) tea.Cmd { return m.cmdAct(s.ID, "pair", "Pair", nil) })
+			return m, m.whenReady(s, "Pair", (*model).pairCloud)
 		}
 		m.setNotice("Pairing needs a running machine.", true)
 	case "m":

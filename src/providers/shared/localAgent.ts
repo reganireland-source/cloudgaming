@@ -33,12 +33,13 @@
  */
 
 import crypto from 'crypto';
+import { withRubylightPins } from './streamHost';
 
 
 export const AGENT_PS1 = String.raw`# GGGH agent for a local Windows PC. Connects out to GGGH; opens nothing.
 param([string]$Mode = 'service', [string]$Sid = '', [int]$Port = 22, [string]$TargetHost = '127.0.0.1')
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '22'
+$AgentVersion = '23'
 $Dir = Join-Path $env:ProgramData 'GGGH'
 $DispDir = Join-Path $Dir 'display'
 $Log = Join-Path $Dir 'agent.log'
@@ -318,10 +319,32 @@ public static class Disp {
 # ---------------------------------------------------------------------------
 $cfg = Get-Content (Join-Path $Dir 'agent.json') -Raw | ConvertFrom-Json
 $Headers = @{ Authorization = ('Bearer ' + $cfg.token) }
-$SunshineDir = Join-Path $env:ProgramFiles 'Sunshine'
-$SunshineExe = Join-Path $SunshineDir 'sunshine.exe'
-$SunshineConf = Join-Path $SunshineDir 'config\sunshine.conf'
-$SunshineLog = Join-Path $SunshineDir 'config\sunshine.log'
+# The streaming host on this PC: Sunshine, or Rubylight (same ports, same admin API and sunshine.conf; its own service, folders and log).
+# Called at start and before each status, so installing or switching the host is noticed without a restart.
+function Set-StreamHost {
+  $svc = 'ApolloService'
+  try { $svc = [string](Get-ItemProperty 'HKLM:\SOFTWARE\Rubylight' -Name ServiceName -ErrorAction Stop).ServiceName } catch { }
+  if (-not $svc) { $svc = 'ApolloService' }
+  $rubyExe = Join-Path $env:ProgramFiles 'Rubylight\butterpollo.exe'
+  try {
+    $cim = Get-CimInstance Win32_Service -Filter ("Name='{0}'" -f $svc) -ErrorAction Stop
+    if ($cim -and $cim.PathName -match '"?([^"]*)\\butterpollo-service\.exe') { $c = Join-Path $Matches[1] 'butterpollo.exe'; if (Test-Path $c) { $rubyExe = $c } }
+  } catch { }
+  if ((Test-Path $rubyExe) -and (Get-Service -Name $svc -ErrorAction SilentlyContinue)) {
+    $cfgDir = Join-Path $env:ProgramData 'Butterpollo\config'
+    $script:StreamHost = 'rubylight'; $script:HostLabel = 'Rubylight'; $script:SunshineService = $svc
+    $script:SunshineExe = $rubyExe
+    $script:SunshineConf = Join-Path $cfgDir 'sunshine.conf'
+    $script:SunshineLog = Join-Path $cfgDir 'logs\butterpollo.log'
+  } else {
+    $dir = Join-Path $env:ProgramFiles 'Sunshine'
+    $script:StreamHost = 'sunshine'; $script:HostLabel = 'Sunshine'; $script:SunshineService = 'SunshineService'
+    $script:SunshineExe = Join-Path $dir 'sunshine.exe'
+    $script:SunshineConf = Join-Path $dir 'config\sunshine.conf'
+    $script:SunshineLog = Join-Path $dir 'config\sunshine.log'
+  }
+}
+Set-StreamHost
 $HighPerf = '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c'
 $script:lastBeat = Get-Date
 
@@ -413,7 +436,7 @@ $PmUrl = 'https://github.com/GameTechDev/PresentMon/releases/download/v2.6.1/Pre
 $PmSha = '809c339627136cb618b1c702a330045614d90bed42a9a4c74f0d817d8142845a'
 $PmCsv = Join-Path $Dir 'frames.csv'
 # Programs that draw to the screen but aren't the game.
-$PmSkip = '^(dwm|csrss|explorer|sunshine|steam|steamwebhelper|chrome|msedge|msedgewebview2|firefox|zen|brave|opera|discord|slack|spotify|teams|ms-teams|search(host|app)|startmenuexperiencehost|shellexperiencehost|shellhost|textinputhost|applicationframehost|systemsettings|lockapp|widgets|taskmgr|windowsterminal|powershell|code|obs64|rtss.*|gamebar.*|nvidia.*|nvcontainer|epicgameslauncher|epicwebhelper|battle\.net|galaxyclient|eadesktop|ealauncher|ubisoftconnect|upc|<.*)(\.exe)?$'
+$PmSkip = '^(dwm|csrss|explorer|sunshine|butterpollo|rubylight|steam|steamwebhelper|chrome|msedge|msedgewebview2|firefox|zen|brave|opera|discord|slack|spotify|teams|ms-teams|search(host|app)|startmenuexperiencehost|shellexperiencehost|shellhost|textinputhost|applicationframehost|systemsettings|lockapp|widgets|taskmgr|windowsterminal|powershell|code|obs64|rtss.*|gamebar.*|nvidia.*|nvcontainer|epicgameslauncher|epicwebhelper|battle\.net|galaxyclient|eadesktop|ealauncher|ubisoftconnect|upc|<.*)(\.exe)?$'
 
 function Ensure-PresentMon {
   # Checked before every run: this service has full rights, so it only ever starts this exact file.
@@ -565,6 +588,7 @@ function Get-Extras($streaming) {
 }
 
 function Get-Status {
+  Set-StreamHost
   $s = @{ agentVersion = $AgentVersion; host = $env:COMPUTERNAME; canUpdate = $true; agentSha = (Hash-Of $AgentFile); bootSha = (Hash-Of $BootFile) }
   try {
     $n = Get-NetInfo
@@ -624,7 +648,8 @@ function Get-Status {
   } catch { }
   $vi = Get-VirtualInfo
   $s.display = @{ mode = $(if (Test-Path $HeadlessFile) { 'headless' } else { 'mirror' }); virtual = [bool]$vi.virtual; virtualState = [string]$vi.state; seen = @($vi.seen) }
-  try { $sv = Get-Service -Name 'SunshineService' -ErrorAction Stop; $s.sunshine = $sv.Status.ToString() } catch { $s.sunshine = 'NotInstalled' }
+  try { $sv = Get-Service -Name $SunshineService -ErrorAction Stop; $s.sunshine = $sv.Status.ToString() } catch { $s.sunshine = 'NotInstalled' }
+  $s.streamHost = $StreamHost
   try {
     if (-not $script:extrasAt -or ((Get-Date) - $script:extrasAt).TotalSeconds -ge 20) {
       $script:extras = Get-Extras ($s.streaming -eq $true)
@@ -702,7 +727,8 @@ function Do-Diagnose($c) {
   # Sunshine
   $sun = @{}
   try { if (Test-Path $SunshineExe) { $sun.version = [string](& $SunshineExe --version 2>&1 | Select-Object -First 1) } } catch { }
-  try { $sv = Get-CimInstance Win32_Service -Filter "Name='SunshineService'"; if ($sv) { $sun.service = $sv.State; $sun.startType = $sv.StartMode; $sun.account = $sv.StartName } else { $sun.service = 'NotInstalled' } } catch { }
+  $sun.host = $StreamHost
+  try { $sv = Get-CimInstance Win32_Service -Filter ("Name='{0}'" -f $SunshineService); if ($sv) { $sun.service = $sv.State; $sun.startType = $sv.StartMode; $sun.account = $sv.StartName } else { $sun.service = 'NotInstalled' } } catch { }
   if (Test-Path $SunshineConf) { $sun.config = @(Get-Content $SunshineConf -ErrorAction SilentlyContinue | Where-Object { $_.Trim() -and $_.Trim() -notmatch '^#' } | ForEach-Object { Scrub $_ }) }
   $sun.logTail = Tail-Lines $SunshineLog 250 60000
   $d.sunshine = $sun
@@ -808,7 +834,7 @@ function Do-GpuClocks($action) {
 }
 
 function Do-SunshineConfig($key, $value, $noRestart) {
-  if (-not (Test-Path $SunshineConf)) { return @($false, 'Sunshine config file not found.') }
+  if (-not (Test-Path $SunshineConf)) { return @($false, ('{0} config file not found.' -f $HostLabel)) }
   $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
   Copy-Item $SunshineConf ($SunshineConf + '.gggh-' + $stamp) -Force
   Get-ChildItem -Path ($SunshineConf + '.gggh-*') | Sort-Object Name -Descending | Select-Object -Skip 5 | Remove-Item -Force -ErrorAction SilentlyContinue
@@ -819,17 +845,17 @@ function Do-SunshineConfig($key, $value, $noRestart) {
   }
   if (-not $found) { $out += ('{0} = {1}' -f $key, $value) }
   [IO.File]::WriteAllLines($SunshineConf, [string[]]$out, (New-Object Text.UTF8Encoding $false))
-  if (-not $noRestart) { Restart-Service -Name 'SunshineService' -Force }
-  return @($true, ('Sunshine setting {0} = {1} saved and Sunshine restarted. The previous config is kept; "Restore previous Sunshine config" undoes it.' -f $key, $value))
+  if (-not $noRestart) { Restart-Service -Name $SunshineService -Force }
+  return @($true, ('{2} setting {0} = {1} saved and {2} restarted. The previous config is kept; "Restore previous config" undoes it.' -f $key, $value, $HostLabel))
 }
 
 function Do-SunshineConfigRestore {
   $b = Get-ChildItem -Path ($SunshineConf + '.gggh-*') -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
-  if (-not $b) { return @($false, 'There is no earlier Sunshine config saved by GGGH.') }
+  if (-not $b) { return @($false, ('There is no earlier {0} config saved by GGGH.' -f $HostLabel)) }
   Copy-Item $b.FullName $SunshineConf -Force
   Remove-Item $b.FullName -Force
-  Restart-Service -Name 'SunshineService' -Force
-  return @($true, 'The previous Sunshine config is back and Sunshine restarted.')
+  Restart-Service -Name $SunshineService -Force
+  return @($true, ('The previous {0} config is back and {0} restarted.' -f $HostLabel))
 }
 
 # Curl.exe (in every Windows 11) talks to Sunshine's self-signed HTTPS; the login goes in on stdin, not the command line.
@@ -844,18 +870,23 @@ function Sunshine-Api($method, $path, $bodyFile) {
 function Do-Pin($pin, $name) {
   $deadline = (Get-Date).AddSeconds(150)
   $tmp = Join-Path $Dir 'pin.json'
-  $last = 'Sunshine did not answer.'
+  $last = ('{0} did not answer.' -f $HostLabel)
   while ((Get-Date) -lt $deadline) {
     Beat
     try {
-      $pending = Sunshine-Api 'GET' '/api/pin' $null
+      $pending = Sunshine-Api 'GET' $(if ($StreamHost -eq 'rubylight') { '/api/clients/pending' } else { '/api/pin' }) $null
       $body = @{ pin = $pin; name = $name }
       $parts = $pending -split '\|'
-      if ($parts[-1] -eq '401') { return @($false, 'Sunshine rejected the login the agent saved. Re-run the install command to reset it.') }
+      if ($parts[-1] -eq '401') { return @($false, ('{0} rejected the login the agent saved. Re-run the install command to reset it.' -f $HostLabel)) }
       if ($parts[-1] -eq '200') {
         try {
           $j = $parts[0] | ConvertFrom-Json
-          if ($j.pairings) {
+          if ($StreamHost -eq 'rubylight') {
+            if (-not @($j.requests).Count) { $last = 'No device is waiting to pair yet. Start pairing in the app now.'; Start-Sleep -Seconds 2; continue }
+            $req = @($j.requests)[-1]
+            $body.uniqueid = [string]$req.uniqueid
+            $body.request_id = [string]$req.request_id
+          } elseif ($j.pairings) {
             if (-not @($j.pairings).Count) { $last = 'No device is waiting to pair yet. Run the moonlight pair command now.'; Start-Sleep -Seconds 2; continue }
             $body.pairing_id = @($j.pairings)[-1].id
           }
@@ -865,9 +896,9 @@ function Do-Pin($pin, $name) {
       $r = Sunshine-Api 'POST' '/api/pin' $tmp
       Remove-Item $tmp -Force -ErrorAction SilentlyContinue
       $rp = $r -split '\|'
-      if ($rp[-1] -eq '200' -and $rp[0] -match '"status"\s*:\s*"?true"?') { return @($true, 'Sunshine accepted the PIN: Moonlight is paired with this PC.') }
+      if ($rp[-1] -eq '200' -and $rp[0] -match '"status"\s*:\s*"?true"?') { return @($true, ('{0} accepted the PIN: the device is paired with this PC.' -f $HostLabel)) }
       $last = 'No device is waiting to pair yet. Run the moonlight pair command now.'
-    } catch { $last = 'Could not reach Sunshine: ' + $_.Exception.Message }
+    } catch { $last = ('Could not reach {0}: ' -f $HostLabel) + $_.Exception.Message }
     Start-Sleep -Seconds 2
   }
   return @($false, ('Pairing timed out. ' + $last))
@@ -1182,7 +1213,7 @@ function Do-AwayDiagnose {
     if ($v6.Count) { $o += ('IPv6 addresses: ' + ($v6 -join ', ')) } else { $o += 'IPv6: none.' }
   } catch { }
   try {
-    $fw = @(Get-NetFirewallRule -Enabled True -Direction Inbound -Action Allow -ErrorAction Stop | Where-Object { $_.DisplayName -match 'Sunshine' } | ForEach-Object { $_.DisplayName })
+    $fw = @(Get-NetFirewallRule -Enabled True -Direction Inbound -Action Allow -ErrorAction Stop | Where-Object { $_.DisplayName -match 'Sunshine|Rubylight|Butterpollo|Apollo' } | ForEach-Object { $_.DisplayName })
     $o += ('Windows firewall rules for Sunshine: ' + $(if ($fw.Count) { $fw -join ', ' } else { 'none found' }))
   } catch { }
   return @($true, ($o -join [Environment]::NewLine))
@@ -1208,7 +1239,7 @@ function Run-Command($c) {
   try {
     switch ($c.kind) {
       'refresh' { $script:vdCache = $null; Report $c.id $true 'Status refreshed.' }
-      'sunshine-restart' { Restart-Service -Name 'SunshineService' -Force; Report $c.id $true 'Sunshine restarted.' }
+      'sunshine-restart' { Restart-Service -Name $SunshineService -Force; Report $c.id $true ('{0} restarted.' -f $HostLabel) }
       'sunshine-pin' { $r = Do-Pin ([string]$c.args.pin) ([string]$c.args.name); Report $c.id $r[0] $r[1] }
       'sunshine-config' { $r = Do-SunshineConfig ([string]$c.args.key) ([string]$c.args.value); Report $c.id $r[0] $r[1] }
       'sunshine-config-restore' { $r = Do-SunshineConfigRestore; Report $c.id $r[0] $r[1] }
@@ -1324,8 +1355,12 @@ while ($true) {
 }
 `;
 
-export const INSTALL_PS1 = String.raw`# GGGH local machine installer. Run in an ELEVATED PowerShell (Run as administrator).
-param([Parameter(Mandatory = $true)][string]$Token, [Parameter(Mandatory = $true)][string]$Api)
+export const INSTALL_PS1 = withRubylightPins(String.raw`# GGGH local machine installer. Run in an ELEVATED PowerShell (Run as administrator).
+param(
+  [Parameter(Mandatory = $true)][string]$Token, [Parameter(Mandatory = $true)][string]$Api,
+  [string]$StreamHost = '',
+  [switch]$ReplaceHost
+)
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
@@ -1343,31 +1378,68 @@ Write-Host '1/5 Downloading the GGGH agent...'
 Invoke-WebRequest -UseBasicParsing -Uri ($Api + '/local-agent/agent.ps1') -OutFile (Join-Path $Dir 'gggh-agent.ps1')
 Invoke-WebRequest -UseBasicParsing -Uri ($Api + '/local-agent/boot.ps1') -OutFile (Join-Path $Dir 'gggh-boot.ps1')
 
+# No choice given (a new token for a PC that is already set up): keep the host that is there, Rubylight only if it is the one installed.
+if (-not $StreamHost) { if ((Test-Path (Join-Path $env:ProgramFiles 'Rubylight\butterpollo.exe')) -and -not (Test-Path (Join-Path $env:ProgramFiles 'Sunshine\sunshine.exe'))) { $StreamHost = 'rubylight' } else { $StreamHost = 'sunshine' } }
+if ($StreamHost -ne 'sunshine' -and $StreamHost -ne 'rubylight') { Write-Host 'StreamHost must be sunshine or rubylight.' -ForegroundColor Yellow; return }
+$HostLabel = 'Sunshine'
 $SunshineDir = Join-Path $env:ProgramFiles 'Sunshine'
 $SunshineExe = Join-Path $SunshineDir 'sunshine.exe'
-if (-not (Test-Path $SunshineExe)) {
+$SunshineService = 'SunshineService'
+if ($StreamHost -eq 'rubylight') {
+  # Rubylight: a Sunshine-compatible host (same ports and admin page). Pinned to one release, checked against its SHA-256
+  # and its Windows signature before it runs.
+  $HostLabel = 'Rubylight'
+  $SunshineExe = Join-Path $env:ProgramFiles 'Rubylight\butterpollo.exe'
+  if (-not (Test-Path $SunshineExe)) {
+    if ((Test-Path (Join-Path $SunshineDir 'sunshine.exe')) -and -not $ReplaceHost) {
+      Write-Host 'Sunshine is already installed on this PC. Rubylight can replace it and keep its settings and paired devices.' -ForegroundColor Yellow
+      Write-Host 'To switch, run the same command again with  -ReplaceHost  added at the end.' -ForegroundColor Yellow
+      return
+    }
+    Write-Host '2/5 Installing Rubylight __RL_VERSION__ (about 90 MB, this takes a few minutes)...'
+    $setup = Join-Path $env:TEMP 'rubylight-setup-__RL_VERSION__.exe'
+    Invoke-WebRequest -UseBasicParsing -Uri '__RL_WIN_URL__' -OutFile $setup
+    $got = (Get-FileHash -Path $setup -Algorithm SHA256).Hash.ToLower()
+    if ($got -ne '__RL_WIN_SHA256__') { Remove-Item $setup -Force -ErrorAction SilentlyContinue; Write-Host 'The Rubylight download did not match its published checksum, so it was not run.' -ForegroundColor Yellow; return }
+    $sig = Get-AuthenticodeSignature -FilePath $setup
+    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Ramazan Kara') { Remove-Item $setup -Force -ErrorAction SilentlyContinue; Write-Host 'The Rubylight installer is not signed by its publisher, so it was not run.' -ForegroundColor Yellow; return }
+    $setupArgs = @('--quiet'); if ($ReplaceHost) { $setupArgs += '--replace-host' }
+    $proc = Start-Process -FilePath $setup -ArgumentList $setupArgs -Wait -PassThru
+    Remove-Item $setup -Force -ErrorAction SilentlyContinue
+    switch ($proc.ExitCode) {
+      0 { }
+      4 { Write-Host 'Another streaming host is on this PC. Run the command again with -ReplaceHost to switch.' -ForegroundColor Yellow; return }
+      5 { Write-Host 'A stream or a game is still open. Close it and run the command again.' -ForegroundColor Yellow; return }
+      6 { Write-Host 'Rubylight found no graphics card with a video encoder (NVIDIA NVENC, AMD AMF or Intel Quick Sync).' -ForegroundColor Yellow; return }
+      default { Write-Host ('The Rubylight installer stopped with code {0}.' -f $proc.ExitCode) -ForegroundColor Yellow; return }
+    }
+    if (-not (Test-Path $SunshineExe)) { Write-Host 'Rubylight did not install. Try the installer from github.com/RamazanKara/Rubylight/releases, then run this command again.' -ForegroundColor Yellow; return }
+  } else { Write-Host '2/5 Rubylight is already installed.' }
+  try { $SunshineService = [string](Get-ItemProperty 'HKLM:\SOFTWARE\Rubylight' -Name ServiceName -ErrorAction Stop).ServiceName } catch { }
+  if (-not $SunshineService) { $SunshineService = 'ApolloService' }
+} elseif (-not (Test-Path $SunshineExe)) {
   Write-Host '2/5 Installing Sunshine (this takes a minute)...'
   if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { Write-Host 'winget was not found. Install "App Installer" from the Microsoft Store, or install Sunshine from github.com/LizardByte/Sunshine/releases, then run this command again.' -ForegroundColor Yellow; return }
   & winget install --id LizardByte.Sunshine -e --silent --accept-package-agreements --accept-source-agreements
   if (-not (Test-Path $SunshineExe)) { Write-Host 'Sunshine did not install. Try installing it by hand (github.com/LizardByte/Sunshine/releases), then run this command again.' -ForegroundColor Yellow; return }
 } else { Write-Host '2/5 Sunshine is already installed.' }
 
-Write-Host '3/5 Setting Sunshine login (only this PC knows it)...'
+Write-Host ('3/5 Setting the {0} login (only this PC knows it)...' -f $HostLabel)
 $cfgPath = Join-Path $Dir 'agent.json'
 $user = 'gggh'
 $pass = $null
 $existing = $null
 if (Test-Path $cfgPath) { try { $existing = Get-Content $cfgPath -Raw | ConvertFrom-Json } catch { } }
-if ($existing -and $existing.sunshinePassword) { $user = $existing.sunshineUser; $pass = $existing.sunshinePassword }
+if ($existing -and $existing.sunshinePassword -and $existing.streamHost -eq $StreamHost) { $user = $existing.sunshineUser; $pass = $existing.sunshinePassword }
 else {
   $bytes = New-Object byte[] 18; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
   $pass = [Convert]::ToBase64String($bytes).Replace('+', 'x').Replace('/', 'y').Replace('=', '')
   & $SunshineExe --creds $user $pass | Out-Null
 }
-$json = @{ api = $Api; token = $Token; sunshineUser = $user; sunshinePassword = $pass } | ConvertTo-Json -Compress
+$json = @{ api = $Api; token = $Token; sunshineUser = $user; sunshinePassword = $pass; streamHost = $StreamHost } | ConvertTo-Json -Compress
 Set-Content -Path $cfgPath -Value $json -Encoding ASCII
 & icacls.exe $cfgPath /inheritance:r /grant 'SYSTEM:F' 'Administrators:F' | Out-Null
-try { Restart-Service -Name 'SunshineService' -Force } catch { Write-Host 'Could not restart Sunshine now; it will use the login after a restart.' -ForegroundColor Yellow }
+try { Restart-Service -Name $SunshineService -Force } catch { Write-Host ('Could not restart {0} now; it will use the login after a restart.' -f $HostLabel) -ForegroundColor Yellow }
 
 Write-Host '4/5 Turning on Wake-on-LAN where the network card allows it...'
 try {
@@ -1402,9 +1474,9 @@ Start-ScheduledTask -TaskName 'GGGH Agent'
 Write-Host ''
 Write-Host 'Done. Go back to GGGH: this PC should show as online within a few seconds.' -ForegroundColor Green
 Write-Host 'The agent keeps itself up to date from GGGH.'
-Write-Host ('Sunshine admin page (on this PC): https://localhost:47990 (user name: {0}; the password is saved in the agent file)' -f $user)
+Write-Host ('{1} admin page (on this PC): https://localhost:47990 (user name: {0}; the password is saved in the agent file)' -f $user, $HostLabel)
 Write-Host 'For waking this PC from sleep, use a wired network connection.'
-`;
+`);
 
 export const VDISPLAY_PS1 = String.raw`# GGGH: install a virtual display on this PC (for Headless / Gaming mode). Run in an ELEVATED PowerShell.
 $ErrorActionPreference = 'Stop'

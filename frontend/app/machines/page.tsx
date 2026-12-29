@@ -788,7 +788,7 @@ function MachineCard({
           {machine.status === 'shelved'
             ? <p className="text-xs text-slate-500">Shelved — restore it to connect. Moonlight&apos;s pairing is kept; only the IP address changes.</p>
             : ['running', 'stopped', 'starting'].includes(machine.status)
-            ? <MachineConnectionPanel machineId={machine.id} status={machine.status} quality={machine.streaming_quality} onStage={setStage} bigScreen={machine.display_driver === 'grid'}
+            ? <MachineConnectionPanel machineId={machine.id} name={machine.nickname} status={machine.status} quality={machine.streaming_quality} onStage={setStage} bigScreen={machine.display_driver === 'grid'}
                 onResume={activeOp ? undefined : () => onAction(machine, 'resume-setup')} onStatusChange={onOpFinished}
                 onResumeOnDemand={activeOp || !machine.spot || !PRICING_IN_PLACE.has(machine.provider) ? undefined : () => onAction(machine, 'pricing', { spot: false, start: true })} />
             : <p className="text-xs text-slate-500">Connection details appear once the machine exists and is running.</p>}

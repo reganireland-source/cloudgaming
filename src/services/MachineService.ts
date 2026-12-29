@@ -54,6 +54,7 @@ import { SnapshotService } from './SnapshotService';
 import { cleanNickname, defaultNickname, uniqueNickname } from './Nickname';
 import { live as liveTelemetry } from './TelemetryService';
 import { validateAddons } from '../providers/shared/addons';
+import { asStreamHost } from '../providers/shared/streamHost';
 
 const VALID_QUALITIES = ['budget', 'good', 'high', 'ultra'];
 
@@ -78,6 +79,8 @@ export interface LaunchRequest {
   nickname?: string;
   /** Optional add-ons: [{ id, options? }] from the catalog in providers/shared/addons.ts. */
   addons?: unknown;
+  /** Streaming host: "sunshine" (default) or "rubylight" (preview, Google Cloud only). */
+  streamHost?: unknown;
 }
 
 /** Auto-shelve choices the UI offers (days stopped). */
@@ -204,6 +207,10 @@ export class MachineService {
       throw new MachineRequestError(400, `"${req.shapeId}" isn't a machine type we offer on ${catalog.label}.`,
         `Choose one of: ${catalog.shapes.map((s) => s.label).join(', ') || '(none available yet)'}.`);
     }
+    const streamHost = asStreamHost(req.streamHost);
+    if (streamHost === 'rubylight' && req.provider !== 'gcp') {
+      throw new MachineRequestError(400, 'Rubylight on a cloud machine is only available on Google Cloud so far.', 'Use Sunshine, or launch on Google Cloud.');
+    }
     let addons;
     try { addons = validateAddons(req.addons); } catch (e: any) { throw new MachineRequestError(400, e.message, 'Pick add-ons from the list.'); }
     const region = catalog.regions.find((r) => r.id === req.region);
@@ -266,6 +273,8 @@ export class MachineService {
       [machineId, userId, req.provider, region.id, shape.id, `pending:${machineId}`, costPerHour, quality,
        req.gameTitle || null, spot, diskSizeGb, encryptCredentials(userId, `sunshine:${machineId}`, sunshine), autoStopMinutes, autoShelveDays, bigScreen ? 'grid' : 'standard', nickname, JSON.stringify(addons)]
     );
+    // Only a non-default host is written, so launches keep working on a database that hasn't had migration 035 yet.
+    if (streamHost !== 'sunshine') await query('UPDATE machines SET stream_host = $2 WHERE id = $1', [machineId, streamHost]);
 
     // ---- 3. Create it in the background, narrating every step --------------
     const op = await Operation.start({
@@ -302,6 +311,7 @@ export class MachineService {
             displayDriver: bigScreen ? 'grid' : 'standard',
             nickname,
             addons,
+            streamHost,
           }
         );
 
@@ -596,7 +606,7 @@ export class MachineService {
         const renamed = await nicknameAfter(userId, machine, { bigScreen: on });
         await provider.refreshSetupScript(machine.instance_id, {
           sunshineUsername: login.username, sunshinePassword: login.password,
-          autoStopMinutes: machine.auto_stop_minutes ?? 15, displayDriver: driver, nickname: renamed, addons: machine.addons,
+          autoStopMinutes: machine.auto_stop_minutes ?? 15, displayDriver: driver, nickname: renamed, addons: machine.addons, streamHost: asStreamHost(machine.stream_host),
         });
         await query('UPDATE machines SET display_driver = $2, cost_per_hour = $3, nickname = $4 WHERE id = $1', [machineId, driver, cost, renamed]);
         if (renamed !== machine.nickname) await provider.setNickname(machine.instance_id, renamed).catch(() => false);
@@ -729,7 +739,7 @@ export class MachineService {
       if ((provider as any).projectId) op.projectId = (provider as any).projectId;
       await provider.refreshSetupScript(machine.instance_id, {
         sunshineUsername: login.username, sunshinePassword: login.password,
-        autoStopMinutes: machine.auto_stop_minutes ?? 15, displayDriver: machine.display_driver === 'grid' ? 'grid' : 'standard', nickname: machine.nickname || undefined, addons: machine.addons,
+        autoStopMinutes: machine.auto_stop_minutes ?? 15, displayDriver: machine.display_driver === 'grid' ? 'grid' : 'standard', nickname: machine.nickname || undefined, addons: machine.addons, streamHost: asStreamHost(machine.stream_host),
       });
       DISK_CACHE.delete(machineId);
       if (restart && machine.status === 'running') {
@@ -1003,6 +1013,7 @@ export class MachineService {
           displayDriver: machine.display_driver === 'grid' ? 'grid' : 'standard',
           nickname: restoredName,
           addons: machine.addons,
+          streamHost: asStreamHost(machine.stream_host),
         });
         const costPerHour = (catalog.estimateHourly(shape.id, regionId, !!machine.spot) + (machine.display_driver === 'grid' ? catalog.bigScreen.extraPerHour : 0)) || Number(machine.cost_per_hour) || 0;
         await setStatus(machineId, 'running', {
@@ -1219,7 +1230,7 @@ export class MachineService {
    * Sunshine uses a self-signed HTTPS certificate, so certificate checking is
    * turned off for THIS request only; the admin password still protects it.
    */
-  static async pair(userId: string, machineId: string): Promise<{ operationId: string; pin: string; host: string }> {
+  static async pair(userId: string, machineId: string, suppliedPin?: string): Promise<{ operationId: string; pin: string; host: string }> {
     const machine = await loadOwnedMachine(machineId, userId);
     if (machine.status !== 'running' || !machine.ip_address) {
       throw new MachineRequestError(409, 'The machine must be running (with an IP address) to pair Moonlight.', 'Start it first, and wait for "Ready to stream" in Setup progress.');
@@ -1239,12 +1250,20 @@ export class MachineService {
         ? new MachineRequestError(409, `The machine is still setting up (${last.percent}%: ${last.message}).`, 'Pair once Setup progress says "Ready to stream".')
         : new MachineRequestError(409, 'Sunshine isn\'t answering on this machine yet.', 'If it was just started, give it a few minutes and try again.');
     }
-    const pin = String(crypto.randomInt(1000, 10000)); // 4 digits, 1000–9999
+    // Rubylight pairs classic Moonlight only from its own network, so a cloud machine can only be paired from Nightjar.
+    if (asStreamHost(machine.stream_host) === 'rubylight' && !suppliedPin) {
+      throw new MachineRequestError(409, 'This machine runs Rubylight, which pairs with Nightjar (not Moonlight) over the internet.',
+        'Switch your app to Nightjar, start pairing there (Add PC, then Pair), and type the PIN it shows.');
+    }
+    // Moonlight's command line takes a PIN GGGH picks. Nightjar shows its own PIN in the app: the person passes that one in.
+    const pin = suppliedPin || String(crypto.randomInt(1000, 10000)); // 4 digits, 1000–9999
 
     const op = await Operation.start({ userId, provider: machine.provider, action: 'pair', machineId, title: `Pair Moonlight with ${host}` });
     op.runInBackground(async () => {
-      await op.info(`Run this on the device you play on:  moonlight pair ${host} --pin ${pin}`);
-      await op.info('Waiting for Moonlight to start pairing… (the backend will enter the PIN into Sunshine for you)');
+      await op.info(suppliedPin
+        ? `Start pairing with ${host} in your app (Nightjar: Add PC, then Pair). The PIN you gave is ${pin}.`
+        : `Run this on the device you play on:  moonlight pair ${host} --pin ${pin}`);
+      await op.info('Waiting for the app to start pairing… (the backend will enter the PIN into the streaming host for you)');
       const deadline = Date.now() + 3 * 60 * 1000;
       let attempts = 0;
       let lastProblem = '';
@@ -1385,12 +1404,21 @@ function sunshineApi(host: string, username: string, password: string, method: '
  * pairing requests (GET /api/pin) and want the request's id with the PIN;
  * older ones (like the one in CloudyPad's container today) take just the PIN.
  */
-async function sendSunshinePin(host: string, username: string, password: string, pin: string): Promise<{ ok: boolean; status?: number; problem: string }> {
+export async function sendSunshinePin(host: string, username: string, password: string, pin: string): Promise<{ ok: boolean; status?: number; problem: string }> {
   const body: Record<string, string> = { pin, name: 'Gints Global Gaming Hubjob' };
   const pending = await sunshineApi(host, username, password, 'GET', '/api/pin');
   if (pending.statusCode === 200 && Array.isArray(pending.json?.pairings)) {
     if (!pending.json.pairings.length) return { ok: false, status: 200, problem: 'no device is waiting to pair yet' };
     body.pairing_id = pending.json.pairings[pending.json.pairings.length - 1].id; // the newest request
+  } else {
+    // Rubylight lists the waiting devices at /api/clients/pending and wants a request's two ids with the PIN.
+    const rl = await sunshineApi(host, username, password, 'GET', '/api/clients/pending');
+    if (rl.statusCode === 200 && Array.isArray(rl.json?.requests)) {
+      if (!rl.json.requests.length) return { ok: false, status: 200, problem: 'no device is waiting to pair yet' };
+      const newest = rl.json.requests[rl.json.requests.length - 1];
+      body.uniqueid = String(newest.uniqueid || '');
+      body.request_id = String(newest.request_id || '');
+    }
   }
   const res = await sunshineApi(host, username, password, 'POST', '/api/pin', body);
   if (res.timedOut) return { ok: false, problem: 'Sunshine didn\'t answer (is setup finished?)' };

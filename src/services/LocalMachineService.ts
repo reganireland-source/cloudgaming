@@ -33,6 +33,7 @@ import { AGENT_SHA256, BOOT_SHA256 } from '../providers/shared/localAgent';
 import { AGENT_SH_SHA256 } from '../providers/shared/localAgentUnix';
 import { alertsFor } from './TelemetryService';
 import { liveFrames, startSession, endSession } from './StreamSessions';
+import { asStreamHost, HOST_LABEL, type StreamHost } from '../providers/shared/streamHost';
 
 const hash = (t: string) => crypto.createHash('sha256').update(t).digest('hex');
 const newToken = (prefix: string) => `${prefix}_${crypto.randomBytes(24).toString('base64url')}`;
@@ -61,6 +62,8 @@ export interface LocalMachineView {
   id: string; name: string; lanIp: string | null; mac: string | null;
   online: boolean; lastSeenAt: string | null; scriptEnabled: boolean; displayMode: 'mirror' | 'headless';
   wanHost: string | null; awayOk: boolean; awayCheckedAt: string | null; sshEnabled: boolean;
+  /** The streaming host the PC's agent found (Sunshine until it says otherwise). */
+  streamHost: StreamHost;
   status: Record<string, any> | null; createdAt: string;
 }
 
@@ -70,7 +73,7 @@ const view = (r: any): LocalMachineView => ({
   online: !!r.last_seen_at && Date.now() - new Date(r.last_seen_at).getTime() < ONLINE_WITHIN_MS,
   lastSeenAt: r.last_seen_at ? new Date(r.last_seen_at).toISOString() : null,
   scriptEnabled: !!r.script_enabled, displayMode: r.display_mode === 'headless' ? 'headless' : 'mirror',
-  wanHost: r.wan_host || null, awayOk: !!r.away_ok, awayCheckedAt: r.away_checked_at ? new Date(r.away_checked_at).toISOString() : null, sshEnabled: !!r.ssh_enabled, status: r.status || null, createdAt: new Date(r.created_at).toISOString(),
+  wanHost: r.wan_host || null, awayOk: !!r.away_ok, awayCheckedAt: r.away_checked_at ? new Date(r.away_checked_at).toISOString() : null, sshEnabled: !!r.ssh_enabled, streamHost: asStreamHost(r.status?.streamHost), status: r.status || null, createdAt: new Date(r.created_at).toISOString(),
 });
 
 export async function owned(userId: string, id: string) {
@@ -523,7 +526,7 @@ export async function localTelemetry(userId: string, id: string, minutes = 60) {
     if (temp !== undefined && temp >= 87) alerts.push({ level: 'critical', key: 'gpu-hot', text: `The GPU is at ${temp} °C and will slow itself down.` });
     else if (temp !== undefined && temp >= 80) alerts.push({ level: 'warning', key: 'gpu-warm', text: `The GPU is running hot (${temp} °C).` });
     if (st.wired === false) alerts.push({ level: 'warning', key: 'wifi', text: 'The PC is on Wi-Fi, the most common cause of stutter. Use a network cable.' });
-    if (st.sunshine && st.sunshine !== 'Running') alerts.push({ level: 'warning', key: 'sunshine', text: st.sunshine === 'NotInstalled' ? 'Sunshine is not installed on the PC.' : `Sunshine is ${String(st.sunshine).toLowerCase()}, so nobody can stream.` });
+    if (st.sunshine && st.sunshine !== 'Running') alerts.push({ level: 'warning', key: 'sunshine', text: st.sunshine === 'NotInstalled' ? `${HOST_LABEL[asStreamHost(st.streamHost)]} is not installed on the PC.` : `${HOST_LABEL[asStreamHost(st.streamHost)]} is ${String(st.sunshine).toLowerCase()}, so nobody can stream.` });
     const ram = numOr(st.ramGb), free = numOr(st.ramFreeGb);
     if (ram && free !== undefined && 1 - free / ram >= 0.92) alerts.push({ level: 'warning', key: 'ram', text: 'The PC is almost out of memory.' });
   }

@@ -23,10 +23,11 @@
  */
 
 import crypto from 'crypto';
+import { withRubylightPins } from './streamHost';
 
 export const AGENT_SH = String.raw`#!/bin/bash
 # GGGH agent for a local macOS or Linux machine. Connects out to GGGH; opens nothing.
-AGENT_VERSION=1
+AGENT_VERSION=2
 DIR=/usr/local/lib/gggh
 CFG="$DIR/agent.json"
 AGENT_FILE="$DIR/gggh-agent.sh"
@@ -82,7 +83,20 @@ net_info() { # sets NET_DEV NET_IP NET_MAC NET_WIRED
   fi
 }
 
+# Which streaming host runs here: Sunshine, or Rubylight (Linux only; same ports, admin page and API).
+stream_host() {
+  [ "$PLATFORM" = linux ] || { echo sunshine; return; }
+  if pgrep -x sunshine >/dev/null 2>&1; then echo sunshine; return; fi
+  if pgrep -x rubylight >/dev/null 2>&1; then echo rubylight; return; fi
+  if { command -v rubylight >/dev/null 2>&1 || [ -x /usr/bin/rubylight ]; } && ! command -v sunshine >/dev/null 2>&1; then echo rubylight; return; fi
+  echo sunshine
+}
+
 sunshine_state() {
+  if [ "$(stream_host)" = rubylight ]; then
+    if pgrep -x rubylight >/dev/null 2>&1; then echo Running; else echo Stopped; fi
+    return
+  fi
   if pgrep -x sunshine >/dev/null 2>&1 || pgrep -x Sunshine >/dev/null 2>&1; then echo Running; return; fi
   if command -v sunshine >/dev/null 2>&1 || [ -d /Applications/Sunshine.app ] || [ -x /opt/homebrew/bin/sunshine ] || [ -x /usr/local/bin/sunshine ]; then echo Stopped; return; fi
   if command -v flatpak >/dev/null 2>&1 && flatpak list 2>/dev/null | grep -q 'dev.lizardbyte.app.Sunshine'; then echo Stopped; return; fi
@@ -124,8 +138,8 @@ status_json() {
   jq -nc --arg v "$AGENT_VERSION" --arg host "$host" --arg platform "$PLATFORM" --arg os "$os" --arg sha "$(hash_of "$AGENT_FILE")" \
     --arg ip "$NET_IP" --arg mac "$NET_MAC" --argjson wired "$NET_WIRED" --arg sun "$sun" \
     --arg up "$up" --arg ram "$ram" --arg free "$free" --arg cpu "$cpu" --arg used "$used" --arg total "$total" \
-    --argjson gpu "$gpu" --argjson streaming "$streaming" '
-    {agentVersion:$v, host:$host, platform:$platform, os:$os, canUpdate:true, agentSha:$sha, sunshine:$sun, streaming:$streaming}
+    --argjson gpu "$gpu" --argjson streaming "$streaming" --arg sh "$(stream_host)" '
+    {agentVersion:$v, host:$host, platform:$platform, os:$os, canUpdate:true, agentSha:$sha, sunshine:$sun, streamHost:$sh, streaming:$streaming}
     + (if $ip != "" then {lanIp:$ip} else {} end) + (if $mac != "" then {mac:$mac} else {} end) + {wired:$wired}
     + (if $up != "" then {uptimeHours:($up|tonumber)} else {} end)
     + (if $ram != "" then {ramGb:($ram|tonumber)} else {} end) + (if $free != "" then {ramFreeGb:($free|tonumber)} else {} end)
@@ -160,6 +174,10 @@ as_user() { # run a command as the person who owns Sunshine (not root)
 
 do_sunshine_restart() {
   [ "$(sunshine_state)" = NotInstalled ] && { echo "Sunshine is not installed on this machine."; return 1; }
+  if [ "$(stream_host)" = rubylight ]; then
+    if as_user systemctl --user restart rubylight >/dev/null 2>&1; then echo "Rubylight restarted."; return 0; fi
+    echo "Rubylight did not restart. Start it from the machine's desktop (rubylight-start)."; return 1
+  fi
   if [ "$PLATFORM" = linux ] && as_user systemctl --user restart sunshine >/dev/null 2>&1; then echo "Sunshine restarted."; return 0; fi
   if [ "$PLATFORM" = macos ] && as_user brew services restart sunshine >/dev/null 2>&1; then echo "Sunshine restarted."; return 0; fi
   pkill -x sunshine 2>/dev/null; pkill -x Sunshine 2>/dev/null
@@ -175,13 +193,25 @@ do_pin() { # pin name
   local pin="$1" name="$2" end last="Sunshine did not answer." r code body
   end=$(( $(date +%s) + 150 ))
   [ -n "$name" ] || name=GGGH
+  local rl=0 payload pend ids
+  [ "$(stream_host)" = rubylight ] && { rl=1; last="Rubylight did not answer."; }
   while [ "$(date +%s)" -lt "$end" ]; do
     beat
-    r=$(sunshine_api POST /api/pin "$(jq -nc --arg pin "$pin" --arg name "$name" '{pin:$pin,name:$name}')")
+    payload=$(jq -nc --arg pin "$pin" --arg name "$name" '{pin:$pin,name:$name}')
+    if [ "$rl" = 1 ]; then
+      # Rubylight lists the devices waiting to pair, and wants the id of the one the PIN is for.
+      pend=$(sunshine_api GET /api/clients/pending)
+      if [ "$(echo "$pend" | awk -F'|' '{print $NF}')" = 200 ]; then
+        ids=$(echo "$pend" | sed 's/|[0-9]*$//' | jq -c '.requests[-1] // empty' 2>/dev/null)
+        if [ -z "$ids" ]; then last="No device is waiting to pair yet. Start pairing in the app now."; sleep 2; continue; fi
+        payload=$(echo "$ids" | jq -c --arg pin "$pin" --arg name "$name" '{pin:$pin,name:$name,uniqueid:.uniqueid,request_id:.request_id}')
+      fi
+    fi
+    r=$(sunshine_api POST /api/pin "$payload")
     code=$(echo "$r" | awk -F'|' '{print $NF}'); body=$(echo "$r" | sed 's/|[0-9]*$//')
-    if [ "$code" = 401 ]; then echo "Sunshine rejected the login the agent saved. Run the install command again to reset it."; return 1; fi
-    if [ "$code" = 200 ] && [ "$(echo "$body" | jq -r '.status' 2>/dev/null)" = true ]; then echo "Paired. Moonlight is now allowed to stream from this machine."; return 0; fi
-    [ "$code" = 200 ] && last="No device is waiting to pair yet. Run the moonlight pair command now."
+    if [ "$code" = 401 ]; then echo "The streaming host rejected the login the agent saved. Run the install command again to reset it."; return 1; fi
+    if [ "$code" = 200 ] && [ "$(echo "$body" | jq -r '.status' 2>/dev/null)" = true ]; then echo "Paired. The device is now allowed to stream from this machine."; return 0; fi
+    [ "$code" = 200 ] && last="No device is waiting to pair yet. Start pairing in the app now."
     sleep 2
   done
   echo "$last"; return 1
@@ -256,14 +286,15 @@ while true; do
 done
 `;
 
-export const INSTALL_SH = String.raw`#!/bin/bash
+export const INSTALL_SH = withRubylightPins(String.raw`#!/bin/bash
 # GGGH local machine installer for macOS and Linux. Run as root:
 #   curl -fsSL <api>/local-agent/install.sh | sudo bash -s -- --token <token> --api <api>
-TOKEN=""; API=""; UNINSTALL=0
+TOKEN=""; API=""; UNINSTALL=0; STREAM_HOST=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --token) TOKEN="$2"; shift 2 ;;
     --api) API="$2"; shift 2 ;;
+    --stream-host) STREAM_HOST="$2"; shift 2 ;;
     --uninstall) UNINSTALL=1; shift ;;
     *) shift ;;
   esac
@@ -280,6 +311,11 @@ if [ "$UNINSTALL" = 1 ]; then
   rm -rf "$DIR"; say "GGGH agent removed. Sunshine was left in place. You can delete this PC in GGGH."; exit 0
 fi
 
+# No choice given (a new token for a machine that is already set up): keep the host that is there.
+if [ -z "$STREAM_HOST" ]; then
+  if [ "$PLATFORM" = linux ] && command -v rubylight >/dev/null 2>&1 && ! command -v sunshine >/dev/null 2>&1; then STREAM_HOST=rubylight; else STREAM_HOST=sunshine; fi
+fi
+case "$STREAM_HOST" in sunshine|rubylight) ;; *) warn "--stream-host must be sunshine or rubylight."; exit 1 ;; esac
 case "$TOKEN" in cgl_*) ;; *) warn "That token does not look right. Copy the whole command from GGGH."; exit 1 ;; esac
 [ -n "$API" ] || { warn "Missing --api. Copy the whole command from GGGH."; exit 1; }
 
@@ -310,12 +346,29 @@ chmod 700 "$DIR/gggh-agent.sh"
 
 SUNSHINE_CMD=""
 sunshine_cmd() {
+  if [ "$STREAM_HOST" = rubylight ]; then
+    if command -v rubylight >/dev/null 2>&1; then SUNSHINE_CMD="rubylight"; else SUNSHINE_CMD=""; fi
+    return
+  fi
   if command -v sunshine >/dev/null 2>&1; then SUNSHINE_CMD="sunshine"
   elif [ -x /Applications/Sunshine.app/Contents/MacOS/sunshine ]; then SUNSHINE_CMD="/Applications/Sunshine.app/Contents/MacOS/sunshine"
   else SUNSHINE_CMD=""; fi
 }
 sunshine_cmd
-if [ -z "$SUNSHINE_CMD" ]; then
+if [ "$STREAM_HOST" = rubylight ] && [ -z "$SUNSHINE_CMD" ]; then
+  # Rubylight: pinned to one release and checked against its SHA-256. Linux desktops with PipeWire, Debian/Ubuntu package here.
+  say "3/6 Installing Rubylight __RL_VERSION__ (about 60 MB)..."
+  if [ "$PLATFORM" != linux ]; then warn "Rubylight is a host for Windows and Linux. On this Mac, use Sunshine."
+  elif ! command -v apt-get >/dev/null 2>&1; then warn "GGGH installs Rubylight on Debian and Ubuntu. On other distributions run: curl -fsSL https://rubylight.de/install.sh | sh  (as the desktop user), then run this command again."
+  else
+    RL_DEB=$(mktemp /tmp/rubylight.XXXXXX.deb)
+    if curl -fsSL -m 600 -o "$RL_DEB" '__RL_DEB_URL__' && [ "$(sha256sum "$RL_DEB" | awk '{print $1}')" = '__RL_DEB_SHA256__' ]; then
+      apt-get install -y "$RL_DEB" || warn "Rubylight did not install."
+    else warn "The Rubylight download failed or did not match its published checksum, so it was not installed."; fi
+    rm -f "$RL_DEB"
+  fi
+  sunshine_cmd
+elif [ -z "$SUNSHINE_CMD" ]; then
   say "3/6 Installing Sunshine (this takes a minute)..."
   if [ "$PLATFORM" = macos ]; then
     if command -v brew >/dev/null 2>&1; then
@@ -326,17 +379,17 @@ if [ -z "$SUNSHINE_CMD" ]; then
     as_owner flatpak install -y --user flathub dev.lizardbyte.app.Sunshine || warn "Sunshine did not install through Flatpak."
   else warn "Install Sunshine for your distribution (github.com/LizardByte/Sunshine/releases), then run this command again."; fi
   sunshine_cmd
-else say "3/6 Sunshine is already installed."; fi
+else say "3/6 The streaming host is already installed."; fi
 
-say "4/6 Setting Sunshine login (only this machine knows it)..."
+say "4/6 Setting the streaming host's login (only this machine knows it)..."
 USER_NAME=gggh; PASS=""
 if [ -f "$DIR/agent.json" ]; then PASS=$(jq -r '.sunshinePassword // empty' "$DIR/agent.json" 2>/dev/null); fi
 if [ -z "$PASS" ]; then
   PASS=$(LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 24)
-  if [ -n "$SUNSHINE_CMD" ]; then as_owner $SUNSHINE_CMD --creds "$USER_NAME" "$PASS" >/dev/null 2>&1 || warn "Could not set Sunshine's login now."
+  if [ -n "$SUNSHINE_CMD" ]; then as_owner $SUNSHINE_CMD --creds "$USER_NAME" "$PASS" >/dev/null 2>&1 || warn "Could not set the host's login now."
   elif command -v flatpak >/dev/null 2>&1 && [ -n "$OWNER" ]; then as_owner flatpak run dev.lizardbyte.app.Sunshine --creds "$USER_NAME" "$PASS" >/dev/null 2>&1 || true; fi
 fi
-jq -nc --arg api "$API" --arg token "$TOKEN" --arg u "$USER_NAME" --arg p "$PASS" --arg runAs "$OWNER" '{api:$api,token:$token,sunshineUser:$u,sunshinePassword:$p,runAs:$runAs}' > "$DIR/agent.json"
+jq -nc --arg api "$API" --arg token "$TOKEN" --arg u "$USER_NAME" --arg p "$PASS" --arg runAs "$OWNER" --arg sh "$STREAM_HOST" '{api:$api,token:$token,sunshineUser:$u,sunshinePassword:$p,runAs:$runAs,streamHost:$sh}' > "$DIR/agent.json"
 chmod 600 "$DIR/agent.json"
 
 say "5/6 Turning on Wake-on-LAN where the hardware allows..."
@@ -384,10 +437,10 @@ fi
 say ""
 say "Done. Go back to GGGH: this machine should show as online within a few seconds."
 say "The agent keeps itself up to date from GGGH. Remove it with: curl -fsSL $API/local-agent/install.sh | sudo bash -s -- --uninstall"
-if [ -z "$SUNSHINE_CMD" ]; then say "Sunshine is not installed yet: install it, then press Refresh on this machine's card in GGGH."; fi
+if [ -z "$SUNSHINE_CMD" ]; then say "The streaming host is not installed yet: install it, then press Refresh on this machine's card in GGGH."; fi
 [ "$PLATFORM" = macos ] && say "macOS: allow Sunshine under System Settings > Privacy & Security (Screen Recording, Accessibility) the first time it runs."
 say "For waking this machine from sleep, use a wired network connection."
-`;
+`);
 
 const sha256 = (s: string) => crypto.createHash('sha256').update(Buffer.from(s, 'utf8')).digest('hex');
 export const AGENT_SH_SHA256 = sha256(AGENT_SH);

@@ -95,6 +95,11 @@ export interface SetupScriptOptions {
   serverName?: string;
   /** Optional add-ons chosen at launch (validated in addons.ts). */
   addons?: unknown;
+  /**
+   * The streaming host on the machine: "sunshine" (default, what every machine runs today) or "rubylight"
+   * (preview: see rubylightCloud.ts and docs/stream-hosts.md). Anything else means Sunshine.
+   */
+  streamHost?: string;
 }
 
 /** Characters allowed in a nickname (also safe inside quotes in bash and YAML). */
@@ -131,7 +136,8 @@ export function buildSetupScript(opts: SetupScriptOptions): string {
   const pass = bashSafe(opts.sunshinePassword, 'Sunshine password');
   const passB64 = bashSafe(Buffer.from(pass).toString('base64'), 'Sunshine password', /^[A-Za-z0-9+/=]+$/);
   const minutes = Math.max(0, Math.min(24 * 60, Math.round(Number(opts.autoStopMinutes ?? 15)) || 0));
-  return compactScript(SCRIPT_TEMPLATE
+  const template = opts.streamHost === 'rubylight' ? applyRubylightOverlay(SCRIPT_TEMPLATE) : SCRIPT_TEMPLATE;
+  return compactScript(template
     .split('__SUN_NAME__').join(opts.serverName && NICKNAME_RE.test(opts.serverName) ? opts.serverName : 'Cloud Gaming PC')
     .split('__SUN_USER__').join(user)
     .split('__SUN_PASS_B64__').join(passB64)
@@ -857,6 +863,12 @@ RUN chmod 755 /cloudy/bin/setup-xfce4-desktop-icon-size.sh \
 COPY add-apps.py /tmp/add-apps.py
 RUN chmod 755 /cloudy/bin/battlenet-start.sh /cloudy/bin/all-apps.sh && python3 /tmp/add-apps.py && rm /tmp/add-apps.py \
  && chown -R cloudy:cloudy /cloudy/bin /cloudy/conf/sunshine /cloudy/conf/xfce4-default
+# (This file is written by an unquoted heredoc, so the dollar sign is escaped once: the Dockerfile must see it.)
+# On a new machine the container's first start leaves an EMPTY sunshine.conf owned by root. start-sunshine.sh runs as
+# "cloudy", so it could not rewrite it from the template ("Permission denied"): Sunshine then ran with defaults (NvFBC
+# capture instead of "capture = x11", no settings), hung while testing encoders and never became healthy. The folder is
+# cloudy's, so cloudy may delete the stale file first. (Found on a fresh GCP L4 machine, 2026-12-29.)
+RUN sed -i 's|^envsubst <|rm -f "\$CLOUDYPAD_CONF_DIR/sunshine/sunshine.conf"; envsubst <|' /cloudy/bin/start-sunshine.sh  && grep -q '^rm -f .*; envsubst <' /cloudy/bin/start-sunshine.sh
 DOCKERFILE
 
 # Battle.net has no Linux version: it runs through Lutris (Wine). First
@@ -1393,6 +1405,7 @@ import { AGENT_SOURCE, AGENT_SHA256 } from './agent';
 import { addonRunnerLines } from './addons';
 import { MLWEB_PAIR_SOURCE, MLWEB_PAIR_SHA256 } from './mlwebPair';
 import { ADD_APPS_SOURCE, ADD_APPS_SHA256 } from './addApps';
+import { applyRubylightOverlay } from './rubylightCloud';
 export type { SetupStage };
 
 /** One 15-second telemetry sample from the on-machine agent (fields: see shared/agent.ts). */

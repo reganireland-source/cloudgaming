@@ -44,6 +44,8 @@ import { apiFetch, ApiError } from '@/lib/auth';
 import OperationConsole from './OperationConsole';
 import ThemedSelect from './ThemedSelect';
 import FriendlyErrorCard from './FriendlyErrorCard';
+import { NightjarPair, NightjarLaunch, useStreamClient } from './StreamClient';
+import { CLIENT_LABEL } from '@/lib/streamClient';
 import { saveAndRunCommand, terminalMoveLines } from '@/lib/localCommand';
 import { SCREENS, fitResolution, detectScreen, detectAllScreens, canListScreens, MAX_W, MAX_H, GRID_MAX, type AttachedScreen } from '@/lib/screens';
 
@@ -115,8 +117,10 @@ function download(filename: string, content: string) {
 }
 
 export default function MoonlightLauncher({
-  machineId, host, quality, ready, progress, bigScreen = false,
+  machineId, host, quality, ready, progress, bigScreen = false, name,
 }: {
+  /** The machine's name as the streaming host announces it (Nightjar finds a saved PC by it). */
+  name?: string;
   /** EXPERIMENTAL GRID-driver machine: screens up to 4096x2160 instead of 2560x1600. */
   bigScreen?: boolean;
   machineId: string;
@@ -139,6 +143,7 @@ export default function MoonlightLauncher({
   const [attached, setAttached] = useState<AttachedScreen[] | null>(null);
   const [listTried, setListTried] = useState(false);
   const findScreens = async () => { setListTried(true); setAttached(await detectAllScreens(true)); };
+  const { client } = useStreamClient();
   const [pairing, setPairing] = useState<{ operationId: string; pin: string; host: string } | null>(null);
   const [pairError, setPairError] = useState<ApiError | null>(null);
   const [pairBusy, setPairBusy] = useState(false);
@@ -217,11 +222,11 @@ export default function MoonlightLauncher({
     }
   };
 
-  const startPairing = async () => {
+  const startPairing = async (pin?: string) => {
     setPairBusy(true);
     setPairError(null);
     try {
-      setPairing(await apiFetch<{ operationId: string; pin: string; host: string }>(`/machines/${machineId}/pair`, { method: 'POST' }));
+      setPairing(await apiFetch<{ operationId: string; pin: string; host: string }>(`/machines/${machineId}/pair`, { method: 'POST', body: pin ? { pin } : undefined }));
     } catch (e) {
       setPairError(e as ApiError);
     } finally {
@@ -253,16 +258,23 @@ export default function MoonlightLauncher({
       {/* 1. Pair */}
       <div className="space-y-2">
         <p className="label">1 · Pair this device (once)</p>
-        {!pairing ? (
+        {!pairing && client === 'nightjar' ? (
+          ready ? <NightjarPair address={host} hostLabel="the machine’s streaming host" busy={pairBusy} onSend={(pin) => startPairing(pin)} />
+            : <p className="text-xs text-slate-500">Pairing opens here when setup is ready.</p>
+        ) : !pairing ? (
           // Disabled until setup reaches "Ready to stream": Sunshine isn't
           // running before that, and pairing gives up after 3 minutes.
-          <button type="button" onClick={startPairing} disabled={pairBusy || !ready} className="btn-neon text-xs disabled:opacity-50 disabled:cursor-not-allowed">
+          <button type="button" onClick={() => startPairing()} disabled={pairBusy || !ready} className="btn-neon text-xs disabled:opacity-50 disabled:cursor-not-allowed">
             {pairBusy ? 'Preparing…' : ready ? 'Pair Moonlight (one click)' : 'Pair Moonlight (available when setup is ready)'}
           </button>
         ) : (
           <>
-            <p className="text-xs text-slate-300">Run this now — the app enters PIN <strong className="text-neon-lime font-mono">{pairing.pin}</strong> into Sunshine for you:</p>
-            <CopyBox text={pairCommand} />
+            {client === 'nightjar'
+              ? <p className="text-xs text-slate-300">Start pairing in Nightjar now if you haven’t (Add PC, then Pair). GGGH is entering PIN <strong className="text-neon-lime font-mono">{pairing.pin}</strong> into the streaming host.</p>
+              : <>
+                <p className="text-xs text-slate-300">Run this now — the app enters PIN <strong className="text-neon-lime font-mono">{pairing.pin}</strong> into Sunshine for you:</p>
+                <CopyBox text={pairCommand} />
+              </>}
             <OperationConsole operationId={pairing.operationId} height="max-h-40" />
             <button type="button" onClick={() => setPairing(null)} className="text-xs text-slate-400 hover:text-slate-200">New PIN</button>
           </>
@@ -272,7 +284,10 @@ export default function MoonlightLauncher({
 
       {/* 2. Launch */}
       <div className="space-y-3">
-        <p className="label">2 · Launch Moonlight</p>
+        <p className="label">2 · Launch {CLIENT_LABEL[client]}</p>
+        {client === 'nightjar' ? (
+          <NightjarLaunch os={os} pcName={name || host} app={app} apps={APPS} onApp={setApp} copyBox={(t) => <CopyBox text={t} />} />
+        ) : (<>
         <div className="grid sm:grid-cols-3 gap-3">
           <label className="text-xs text-slate-400 space-y-1">
             <span className="block">What to open</span>
@@ -334,6 +349,7 @@ export default function MoonlightLauncher({
           {os === 'linux' && 'Paste the command into a terminal, or run: sh <file>.sh. Using the Flatpak? Replace "moonlight" with "flatpak run com.moonlight_stream.Moonlight". '}
           Settings match the machine&apos;s {PRESETS[quality] ? `"${quality}"` : ''} preset; the stream uses about {Math.round((p.bitrateKbps * 3600) / 8 / 1000 / 100) / 10} GB per hour, billed by the cloud as data out.
         </p>
+        </>)}
       </div>
     </div>
   );

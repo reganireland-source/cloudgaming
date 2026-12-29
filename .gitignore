@@ -24,3 +24,4 @@ id_rsa*
 *service-account*.json
 *-credentials.json
 oci_api_key*
+tui/tui

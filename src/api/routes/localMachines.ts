@@ -34,6 +34,7 @@ import {
 } from '../../services/LocalMachineService';
 import { startSession, endSession, listSessions } from '../../services/StreamSessions';
 import { sendRouteError } from './machines';
+import { asStreamHost, type StreamHost } from '../../providers/shared/streamHost';
 
 const router = Router();
 
@@ -45,13 +46,15 @@ export function publicApi(req: Request): string {
 }
 
 /** Pasted once into an elevated PowerShell on the PC. */
-function installCommand(api: string, token: string): string {
-  return `& ([scriptblock]::Create((irm '${api}/local-agent/install.ps1'))) -Token '${token}' -Api '${api}'`;
+/** `host` and `replace` only add their switches when Rubylight is chosen: the Sunshine command is exactly what it always was. */
+function installCommand(api: string, token: string, host: StreamHost = 'sunshine', replace = false): string {
+  const extra = host === 'rubylight' ? ` -StreamHost rubylight${replace ? ' -ReplaceHost' : ''}` : '';
+  return `& ([scriptblock]::Create((irm '${api}/local-agent/install.ps1'))) -Token '${token}' -Api '${api}'${extra}`;
 }
 
 /** The same for macOS / Linux, run in a terminal on the machine (sudo asks for its password). */
-function installCommandUnix(api: string, token: string): string {
-  return `curl -fsSL '${api}/local-agent/install.sh' | sudo bash -s -- --token '${token}' --api '${api}'`;
+function installCommandUnix(api: string, token: string, host: StreamHost = 'sunshine'): string {
+  return `curl -fsSL '${api}/local-agent/install.sh' | sudo bash -s -- --token '${token}' --api '${api}'${host === 'rubylight' ? ' --stream-host rubylight' : ''}`;
 }
 
 /** The PC's id, checked to be the caller's (404 otherwise). */
@@ -67,7 +70,8 @@ router.post('/', async (req: Request, res: Response) => {
   try {
     noStore(res);
     const { machine, agentToken } = await createLocalMachine(req.userId!, req.body || {});
-    res.status(201).json({ machine, agentToken, installCommand: installCommand(publicApi(req), agentToken), installCommandUnix: installCommandUnix(publicApi(req), agentToken) });
+    const host = asStreamHost(req.body?.streamHost), replace = req.body?.replaceHost === true;
+    res.status(201).json({ machine, agentToken, installCommand: installCommand(publicApi(req), agentToken, host, replace), installCommandUnix: installCommandUnix(publicApi(req), agentToken, host) });
   } catch (e) { sendRouteError(res, e, 'Failed to add the local machine'); }
 });
 
@@ -83,7 +87,8 @@ router.post('/:id/token', async (req: Request, res: Response) => {
   try {
     noStore(res);
     const agentToken = await rotateAgentToken(req.userId!, req.params.id);
-    res.json({ agentToken, installCommand: installCommand(publicApi(req), agentToken), installCommandUnix: installCommandUnix(publicApi(req), agentToken) });
+    const host = asStreamHost(req.body?.streamHost), replace = req.body?.replaceHost === true;
+    res.json({ agentToken, installCommand: installCommand(publicApi(req), agentToken, host, replace), installCommandUnix: installCommandUnix(publicApi(req), agentToken, host) });
   } catch (e) { sendRouteError(res, e, 'Failed to make a new token'); }
 });
 
@@ -107,7 +112,9 @@ router.get('/:id/commands/:cid', async (req: Request, res: Response) => {
 // `moonlight pair <ip> --pin <PIN>`, and the agent enters the PIN into Sunshine.
 router.post('/:id/pair', async (req: Request, res: Response) => {
   try {
-    const pin = String(crypto.randomInt(1000, 10000));
+    // Nightjar shows its own PIN in the app: the person passes it in. Moonlight's command line takes the one GGGH picks.
+    if (req.body?.pin !== undefined && !(typeof req.body.pin === 'string' && /^\d{4}$/.test(req.body.pin))) return res.status(400).json({ error: 'The PIN is four digits.' });
+    const pin = typeof req.body?.pin === 'string' ? req.body.pin : String(crypto.randomInt(1000, 10000));
     const cmd = await sendLocalCommand(req.userId!, req.params.id, 'sunshine-pin', { pin, name: 'GGGH' });
     const info = await launcherInfo(req.userId!, req.params.id);
     res.status(202).json({ commandId: cmd.id, pin, host: info.lanIp });

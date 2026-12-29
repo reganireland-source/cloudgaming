@@ -126,8 +126,10 @@ function CopyButton({ value }: { value: string }) {
 }
 
 export default function MachineConnectionPanel({
-  machineId, status, quality = 'high', onStage, bigScreen = false, onResume, onStatusChange, onResumeOnDemand,
+  machineId, status, quality = 'high', onStage, bigScreen = false, onResume, onStatusChange, onResumeOnDemand, name,
 }: {
+  /** The machine's nickname: what the streaming host announces and Nightjar lists it by. */
+  name?: string | null;
   /** Spot machine on a cloud that can switch in place: switch to on-demand, then start (setup carries on). */
   onResumeOnDemand?: () => void;
   /** Start / restart the machine so its setup carries on (POST …/resume-setup via the card). */
@@ -305,7 +307,7 @@ export default function MachineConnectionPanel({
       {info.ipAddress && info.status === 'running' && (
         <div className="rounded-md border border-neon-magenta/25 bg-neon-magenta/[0.03] p-4">
           <p className="text-sm font-semibold text-slate-100 mb-3">▶ Play with Moonlight</p>
-          <MoonlightLauncher machineId={machineId} host={info.ipAddress} quality={quality} ready={info.setup.ready} progress={s.starting ? 'starting up' : s.failed ? 'setup failed, see above' : s.current ? `${pct}% · ${s.current.message}` : 'waiting for the machine to report progress'} bigScreen={bigScreen} />
+          <MoonlightLauncher machineId={machineId} host={info.ipAddress} quality={quality} ready={info.setup.ready} progress={s.starting ? 'starting up' : s.failed ? 'setup failed, see above' : s.current ? `${pct}% · ${s.current.message}` : 'waiting for the machine to report progress'} bigScreen={bigScreen} name={name || undefined} />
         </div>
       )}
 

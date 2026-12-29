@@ -86,6 +86,7 @@ import setupStatusRoutes from './api/routes/setup-status';  // progress of the a
 import snapshotRoutes from './api/routes/snapshots';        // disk backups that can move between clouds
 import statusRoutes from './api/routes/status';             // health lights + build/version info
 import credentialRoutes from './api/routes/credentials';    // add/check/remove your cloud keys (encrypted)
+import streamSettingsRoutes from './api/routes/streamSettings'; // which streaming apps you use (Moonlight or Nightjar)
 import operationRoutes from './api/routes/operations';      // live progress of cloud actions
 import inventoryRoutes from './api/routes/inventory';       // what's deployed where (infrastructure map)
 import { failOrphanedOperations } from './services/OperationLog';
@@ -232,6 +233,7 @@ app.use('/api/machines', authMiddleware, machineRoutes);
 app.use('/api/local-machines', authMiddleware, localMachineRoutes); // your own PCs (Windows + Sunshine)
 app.use('/api/local-agent', localAgentRoutes);   // PUBLIC, token-checked: the PC's agent and the Moonlight command
 app.use('/api/credentials', authMiddleware, credentialRoutes);  // your encrypted cloud keys
+app.use('/api/stream-settings', authMiddleware, streamSettingsRoutes);  // Moonlight or Nightjar
 app.use('/api/operations', authMiddleware, operationRoutes);    // live progress of cloud actions
 app.use('/api/inventory', authMiddleware, inventoryRoutes);     // what's deployed where (map)
 app.use('/api/costs', authMiddleware, costRoutes);
