@@ -41,7 +41,7 @@ describe('the Windows agent scripts', () => {
     expect(AGENT_PS1).toMatch(/not \$phys\.Count/);
     // Headless refuses to blank everything when no virtual display is on
     expect(AGENT_PS1).toContain('no virtual display is on, so no screen was switched off');
-    expect(AGENT_PS1).toMatch(/\$AgentVersion = '28'/);
+    expect(AGENT_PS1).toMatch(/\$AgentVersion = '29'/);
   });
 
   it('stops older copies of the agent, so a retired one cannot undo Headless', () => {
@@ -55,5 +55,11 @@ describe('the Windows agent scripts', () => {
     expect(AGENT_PS1).toContain("if ($target -eq 'rubylight') { Rl-Borrow $new $sun } else { Rl-Return $old }");
     // a failed switch puts the old port arrangement back before the old host is started again
     expect(AGENT_PS1).toContain("if ($target -eq 'rubylight') { Rl-Return $new } else { Rl-Borrow $old $sun }");
+  });
+
+  it('makes a new Rubylight login when its saved one is lost, and the installer keeps it', () => {
+    expect(AGENT_PS1).toContain('function Reset-RubylightLogin');
+    expect(AGENT_PS1).toMatch(/Reset-RubylightLogin\) \{ continue \}/);
+    expect(INSTALL_PS1).toContain('$existing.rubylightPassword');
   });
 });

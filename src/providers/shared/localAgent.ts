@@ -39,7 +39,7 @@ import { withRubylightPins } from './streamHost';
 export const AGENT_PS1 = String.raw`# GGGH agent for a local Windows PC. Connects out to GGGH; opens nothing.
 param([string]$Mode = 'service', [string]$Sid = '', [int]$Port = 22, [string]$TargetHost = '127.0.0.1')
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '28'
+$AgentVersion = '29'
 $Dir = Join-Path $env:ProgramData 'GGGH'
 $DispDir = Join-Path $Dir 'display'
 $Log = Join-Path $Dir 'agent.log'
@@ -1114,7 +1114,26 @@ function Sunshine-Api($method, $path, $bodyFile) {
   return ($conf | & curl.exe @args2)
 }
 
+# Rubylight's login is the agent's own: if the saved one is gone or Rubylight refuses it (a reinstall rewrote agent.json), make a new
+# one with Rubylight's own command line, save it and restart Rubylight so it takes effect.
+function Reset-RubylightLogin {
+  $sun = Get-SunshineInfo
+  $rl = Get-RubylightInfo ([bool]$sun)
+  if (-not $rl) { return $false }
+  $b = New-Object byte[] 18; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
+  $pw = [Convert]::ToBase64String($b).Replace('+', 'x').Replace('/', 'y').Replace('=', '')
+  try { & $rl.exe '--config-dir' (Split-Path $rl.conf -Parent) '--creds' 'gggh' $pw | Out-Null } catch { Log ('rubylight login reset failed: ' + $_.Exception.Message); return $false }
+  $cfg | Add-Member -NotePropertyName rubylightUser -NotePropertyValue 'gggh' -Force
+  $cfg | Add-Member -NotePropertyName rubylightPassword -NotePropertyValue $pw -Force
+  ($cfg | ConvertTo-Json -Compress) | Set-Content (Join-Path $Dir 'agent.json') -Encoding ASCII
+  try { Restart-Service -Name $rl.svc -Force -ErrorAction Stop; [void](Wait-Service $rl.svc 'Running' 40) } catch { Log ('rubylight restart after the login reset: ' + $_.Exception.Message) }
+  Start-Sleep -Seconds 6
+  Log 'rubylight: made a new login for the agent'
+  return $true
+}
+
 function Do-Pin($pin, $name) {
+  $script:rlReset = $false
   $deadline = (Get-Date).AddSeconds(150)
   $tmp = Join-Path $Dir 'pin.json'
   $last = ('{0} did not answer.' -f $HostLabel)
@@ -1124,6 +1143,10 @@ function Do-Pin($pin, $name) {
       $pending = Sunshine-Api 'GET' $(if ($StreamHost -eq 'rubylight') { '/api/clients/pending' } else { '/api/pin' }) $null
       $body = @{ pin = $pin; name = $name }
       $parts = $pending -split '\|'
+      if ($parts[-1] -eq '401' -and $StreamHost -eq 'rubylight' -and -not $script:rlReset) {
+        $script:rlReset = $true
+        if (Reset-RubylightLogin) { continue }
+      }
       if ($parts[-1] -eq '401') { return @($false, ('{0} rejected the login the agent saved. Re-run the install command to reset it.' -f $HostLabel)) }
       if ($parts[-1] -eq '200') {
         try {
@@ -1741,7 +1764,10 @@ else {
   $pass = [Convert]::ToBase64String($bytes).Replace('+', 'x').Replace('/', 'y').Replace('=', '')
   & $SunshineExe --creds $user $pass | Out-Null
 }
-$json = @{ api = $Api; token = $Token; sunshineUser = $user; sunshinePassword = $pass; streamHost = $StreamHost } | ConvertTo-Json -Compress
+$jobj = @{ api = $Api; token = $Token; sunshineUser = $user; sunshinePassword = $pass; streamHost = $StreamHost }
+# Keep the Rubylight login from an earlier side-by-side install: rewriting this file must not lose it.
+if ($existing -and $existing.rubylightPassword) { $jobj.rubylightUser = [string]$existing.rubylightUser; $jobj.rubylightPassword = [string]$existing.rubylightPassword }
+$json = $jobj | ConvertTo-Json -Compress
 Set-Content -Path $cfgPath -Value $json -Encoding ASCII
 & icacls.exe $cfgPath /inheritance:r /grant 'SYSTEM:F' 'Administrators:F' | Out-Null
 try { Restart-Service -Name $SunshineService -Force } catch { Write-Host ('Could not restart {0} now; it will use the login after a restart.' -f $HostLabel) -ForegroundColor Yellow }
