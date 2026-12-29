@@ -186,7 +186,7 @@ func wrapHints(pairs [][2]string, w int) []string {
 }
 
 func (m *model) hintPairs() [][2]string {
-	global := [][2]string{{"1-7", "screens"}, {"n", "new machine"}, {"P", "make this a local PC"}, {"ctrl+r", "refresh"}, {"?", "help"}, {"L", "sign out"}, {"q", "quit"}}
+	global := [][2]string{{"1-7", "screens"}, {"n", "new machine"}, {"P", "make this a local PC"}, {"W", "streaming software"}, {"N", "play app"}, {"ctrl+r", "refresh"}, {"?", "help"}, {"L", "sign out"}, {"q", "quit"}}
 	switch {
 	case m.prompt != nil:
 		switch m.prompt.kind {
