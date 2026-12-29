@@ -39,7 +39,7 @@ import { withRubylightPins } from './streamHost';
 export const AGENT_PS1 = String.raw`# GGGH agent for a local Windows PC. Connects out to GGGH; opens nothing.
 param([string]$Mode = 'service', [string]$Sid = '', [int]$Port = 22, [string]$TargetHost = '127.0.0.1')
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '26'
+$AgentVersion = '27'
 $Dir = Join-Path $env:ProgramData 'GGGH'
 $DispDir = Join-Path $Dir 'display'
 $Log = Join-Path $Dir 'agent.log'
@@ -1537,6 +1537,18 @@ function Try-Update($list) {
 }
 
 Log ('agent ' + $AgentVersion + ' starting')
+# One agent per PC. A copy left over from an older install keeps polling with a retired token (401), and its watchdog
+# then decides GGGH is out of reach and puts the screens back, undoing Headless. The newest agent stops the others.
+try {
+  $parentPid = 0
+  try { $parentPid = [int](Get-CimInstance Win32_Process -Filter ('ProcessId = ' + $PID)).ParentProcessId } catch { }
+  foreach ($o in @(Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'")) {
+    if ($o.ProcessId -ne $PID -and $o.ProcessId -ne $parentPid -and $o.CommandLine -and ($o.CommandLine -like '*gggh-agent.ps1*' -or $o.CommandLine -like '*gggh-boot.ps1*')) {
+      Stop-Process -Id $o.ProcessId -Force -ErrorAction SilentlyContinue
+      Log ('stopped an older copy of the agent (process ' + $o.ProcessId + ')')
+    }
+  }
+} catch { Log ('could not look for older agent copies: ' + $_.Exception.Message) }
 $fails = 0
 while ($true) {
   $t0 = Get-Date
@@ -1729,6 +1741,8 @@ $displayTask = @{
 }
 Register-ScheduledTask @displayTask | Out-Null
 Stop-ScheduledTask -TaskName 'GGGH Agent' -ErrorAction SilentlyContinue
+# Stopping the task leaves its child agent running: stop every old agent and wrapper so only the new one is left.
+Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and ($_.CommandLine -like '*gggh-agent.ps1*' -or $_.CommandLine -like '*gggh-boot.ps1*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Start-ScheduledTask -TaskName 'GGGH Agent'
 
 Write-Host ''
