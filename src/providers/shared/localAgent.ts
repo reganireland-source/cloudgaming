@@ -39,7 +39,7 @@ import { withRubylightPins } from './streamHost';
 export const AGENT_PS1 = String.raw`# GGGH agent for a local Windows PC. Connects out to GGGH; opens nothing.
 param([string]$Mode = 'service', [string]$Sid = '', [int]$Port = 22, [string]$TargetHost = '127.0.0.1')
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '27'
+$AgentVersion = '28'
 $Dir = Join-Path $env:ProgramData 'GGGH'
 $DispDir = Join-Path $Dir 'display'
 $Log = Join-Path $Dir 'agent.log'
@@ -355,6 +355,7 @@ $Headers = @{ Authorization = ('Bearer ' + $cfg.token) }
 # its own base port (48589 or the next free range), which is read from its settings. With both installed, the marker file
 # active-host.txt says which one is on (the host-switch command changes it). Called at start and before each status.
 $ActiveHostFile = Join-Path $Dir 'active-host.txt'
+$RlPortFile = Join-Path $Dir 'rubylight-port.txt'   # Rubylight's own port, kept while it borrows Sunshine's
 $script:InstalledHosts = @('sunshine')
 $script:BasePort = 47989
 $script:ApiPort = 47990
@@ -1023,6 +1024,35 @@ function Wait-Service($name, $want, $secs) {
   return $false
 }
 
+# Only one host runs at a time, so Rubylight takes over Sunshine's ports while it is the active host: the router and firewall
+# forwards set up for Sunshine then serve Rubylight too, and nothing more has to be opened. Its own port is put back when you switch away.
+function Set-ConfPort($conf, $port) {
+  $out = @(); $done = $false
+  foreach ($l in @(Get-Content $conf -ErrorAction SilentlyContinue)) {
+    if ($l -match '^\s*port\s*=') { if (-not $done) { $out += ('port = ' + $port); $done = $true } } else { $out += $l }
+  }
+  if (-not $done) { $out += ('port = ' + $port) }
+  try { Copy-Item $conf ($conf + '.gggh-' + (Get-Date -Format 'yyyyMMdd-HHmmss')) -Force } catch { }
+  [IO.File]::WriteAllLines($conf, [string[]]$out, (New-Object Text.UTF8Encoding $false))
+}
+function Rl-Borrow($rl, $sun) {
+  if (-not (Test-Path $rl.conf)) { return }
+  $own = Get-ConfPort $rl.conf 0
+  if ($own -and $own -ne [int]$sun.port) { [string]$own | Set-Content $RlPortFile -Encoding ASCII }
+  Set-ConfPort $rl.conf ([int]$sun.port)
+  try {
+    if (-not (Get-NetFirewallRule -DisplayName 'GGGH Rubylight' -ErrorAction SilentlyContinue)) {
+      New-NetFirewallRule -DisplayName 'GGGH Rubylight' -Direction Inbound -Action Allow -Program $rl.exe -Profile Any | Out-Null
+    }
+  } catch { Log ('firewall rule for Rubylight: ' + $_.Exception.Message) }
+}
+function Rl-Return($rl) {
+  if (-not (Test-Path $RlPortFile)) { return }
+  $own = 0; try { $own = [int]((Get-Content $RlPortFile -Raw).Trim()) } catch { }
+  if ($own -ge 1024 -and (Test-Path $rl.conf)) { Set-ConfPort $rl.conf $own }
+  Remove-Item $RlPortFile -Force -ErrorAction SilentlyContinue
+}
+
 function Do-HostSwitch($target, $force) {
   if ($target -ne 'sunshine' -and $target -ne 'rubylight') { return @($false, 'The host to switch to is sunshine or rubylight.') }
   $sun = Get-SunshineInfo
@@ -1043,12 +1073,16 @@ function Do-HostSwitch($target, $force) {
     Set-Service -Name $old.svc -StartupType Manual
     Stop-Service -Name $old.svc -Force -ErrorAction SilentlyContinue
     [void](Wait-Service $old.svc 'Stopped' 25)
+    if ($target -eq 'rubylight') { Rl-Borrow $new $sun } else { Rl-Return $old }
     Set-Service -Name $new.svc -StartupType Automatic
     Start-Service -Name $new.svc
     if (-not (Wait-Service $new.svc 'Running' 40)) { throw ('{0} did not start.' -f $name) }
   } catch {
     $why = $_.Exception.Message
-    try { Set-Service -Name $old.svc -StartupType Automatic; Start-Service -Name $old.svc -ErrorAction SilentlyContinue; Set-Service -Name $new.svc -StartupType Manual } catch { }
+    try {
+      if ($target -eq 'rubylight') { Rl-Return $new } else { Rl-Borrow $old $sun }
+      Set-Service -Name $old.svc -StartupType Automatic; Start-Service -Name $old.svc -ErrorAction SilentlyContinue; Set-Service -Name $new.svc -StartupType Manual
+    } catch { }
     return @($false, ('Could not switch to {0} ({1}). {2} was started again.' -f $name, $why, $oldName))
   }
   $target | Set-Content $ActiveHostFile -Encoding ASCII

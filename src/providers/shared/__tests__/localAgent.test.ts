@@ -41,11 +41,19 @@ describe('the Windows agent scripts', () => {
     expect(AGENT_PS1).toMatch(/not \$phys\.Count/);
     // Headless refuses to blank everything when no virtual display is on
     expect(AGENT_PS1).toContain('no virtual display is on, so no screen was switched off');
-    expect(AGENT_PS1).toMatch(/\$AgentVersion = '27'/);
+    expect(AGENT_PS1).toMatch(/\$AgentVersion = '28'/);
   });
 
   it('stops older copies of the agent, so a retired one cannot undo Headless', () => {
     expect(AGENT_PS1).toContain('stopped an older copy of the agent');
     expect(INSTALL_PS1).toMatch(/gggh-agent\.ps1.*Stop-Process/);
+  });
+
+  it('lets Rubylight borrow Sunshine\'s ports while it is the active host, and gives them back', () => {
+    expect(AGENT_PS1).toContain('function Rl-Borrow');
+    expect(AGENT_PS1).toContain('function Rl-Return');
+    expect(AGENT_PS1).toContain("if ($target -eq 'rubylight') { Rl-Borrow $new $sun } else { Rl-Return $old }");
+    // a failed switch puts the old port arrangement back before the old host is started again
+    expect(AGENT_PS1).toContain("if ($target -eq 'rubylight') { Rl-Return $new } else { Rl-Borrow $old $sun }");
   });
 });

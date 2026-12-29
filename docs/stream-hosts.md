@@ -125,3 +125,12 @@ builds both and starts Rubylight). `streamHost` is the host to start with. Migra
   against stubbed `curl`/`docker` for a switch, switching back, a new host that won't answer (rollback), Rubylight not built in, and
   junk metadata. **Not verified on a real machine:** the full path (image build with both hosts, metadata change, container restart,
   a client streaming from each host).
+
+### One set of ports (agent v28)
+
+Side by side, Rubylight's own base port is 48589, so a router set up for Sunshine would not reach it. Only one host runs at a time,
+so on a switch to Rubylight the agent writes Sunshine's port (usually 47989) into Rubylight's `sunshine.conf` (remembering its own
+in `C:\ProgramData\GGGH\rubylight-port.txt`), makes sure an inbound firewall rule for its program exists (`GGGH Rubylight`), and
+starts it. On a switch back to Sunshine the remembered port is restored. Router forwards and firewall rules for Sunshine's ports
+then serve whichever host is active, and nothing more has to be opened. A failed switch puts the old arrangement back.
+Not yet tried on the real PC; the settings-file edit was run against a sample file.
