@@ -44,12 +44,19 @@ type moonlightDoneMsg struct {
 
 type brewDoneMsg struct{ err error }
 
+// skipFixedAppPaths: tests set it so the apps installed on the developer's own computer
+// (in /Applications or /opt/homebrew) don't change what a test sees.
+var skipFixedAppPaths bool
+
 // moonlightBase: the command that starts Moonlight on this computer (nil when it isn't installed).
 func moonlightBase() []string {
 	for _, n := range []string{"moonlight", "Moonlight"} {
 		if p, err := exec.LookPath(n); err == nil {
 			return []string{p}
 		}
+	}
+	if skipFixedAppPaths {
+		return nil
 	}
 	home, _ := os.UserHomeDir()
 	for _, p := range []string{

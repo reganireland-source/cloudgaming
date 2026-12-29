@@ -77,6 +77,8 @@ const DEFAULT_REASON = 'Personal cloud gaming (GGGH): I stream games from a sing
 const MAX_ASK = 10_000;
 /** A request that has been "sending" this long never got an answer back (the server restarted mid-call). */
 const STALE_SENDING_MS = 3 * 60_000;
+/** An open request the cloud's list no longer shows after this long was cancelled or has expired: stop it blocking a new ask. */
+const VANISHED_OPEN_MS = 60 * 60_000;
 
 /** How many to ask for when the person doesn't say: one more machine's worth. */
 export function suggestedAsk(unit: 'GPUs' | 'vCPUs', limit: number): number {
@@ -247,6 +249,15 @@ export async function listQuotaRequests(userId: string, cloud: ProviderName): Pr
           out.push(rowToRecord(up.rows[0]));
           continue;
         }
+      } else if (Date.now() - new Date(row.created_at).getTime() > VANISHED_OPEN_MS) {
+        // The unique index counts "open" as waiting, so a request the cloud forgot would block every new ask for ever.
+        const note = 'The cloud no longer lists this request: it was cancelled or has expired.';
+        const up = await query(
+          `UPDATE quota_requests SET state = 'cancelled', status = $2, events = events || $3::jsonb, updated_at = NOW() WHERE id = $1 AND state = 'open' RETURNING *`,
+          [row.id, note, JSON.stringify([event('cancelled', note)])],
+        );
+        out.push(up.rows[0] ? rowToRecord(up.rows[0]) : rec);
+        continue;
       }
     } else if (row.cloud_id && row.state !== 'failed') {
       // Settled, but keep the cloud's copy from showing a second time.

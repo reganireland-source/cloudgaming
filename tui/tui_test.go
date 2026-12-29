@@ -42,6 +42,9 @@ type harness struct {
 func newHarness(t *testing.T, w, h int) *harness {
 	os.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	os.Setenv("HOME", t.TempDir())
+	t.Setenv("PATH", t.TempDir()) // no Moonlight, flatpak or AeroSpace from this computer
+	skipFixedAppPaths = true
+	t.Cleanup(func() { skipFixedAppPaths = false })
 	m := newModel(NewDemo(), config{API: "demo"}, true)
 	m.screen = scrMachines // most tests start on the Machines screen
 	hr := &harness{t: t, m: m}

@@ -53,6 +53,8 @@ func TestAeroSpaceIsAimedAtTheChosenMonitor(t *testing.T) {
 
 func TestNoAeroSpaceMeansNothingHappens(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
+	skipFixedAppPaths = true
+	t.Cleanup(func() { skipFixedAppPaths = false })
 	if a, note := findAero("X490"); a != nil || note != "" {
 		t.Fatalf("without AeroSpace there is nothing to do, got %v %q", a, note)
 	}

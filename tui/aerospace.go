@@ -30,7 +30,7 @@ func findAero(name string) (*aero, string) {
 		return nil, ""
 	}
 	bin, err := exec.LookPath("aerospace")
-	if err != nil {
+	if err != nil && !skipFixedAppPaths {
 		for _, p := range []string{"/opt/homebrew/bin/aerospace", "/usr/local/bin/aerospace"} {
 			if _, e := exec.LookPath(p); e == nil {
 				bin, err = p, nil
