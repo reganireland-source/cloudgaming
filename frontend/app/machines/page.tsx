@@ -50,6 +50,7 @@ import { byMachineOrder, isDeadStatus } from '@/lib/machineOrder';
 import FriendlyErrorCard from '@/components/FriendlyErrorCard';
 import MachineConnectionPanel, { type ConnectionInfo } from '@/components/MachineConnectionPanel';
 import StreamHostSwitch from '@/components/StreamHostSwitch';
+import StreamHostBadge from '@/components/StreamHostBadge';
 import ArchitectureDiagram from '@/components/ArchitectureDiagram';
 import ThemedSelect from '@/components/ThemedSelect';
 import { byDistance, useMyPlace } from '@/lib/myPlace';
@@ -371,6 +372,11 @@ function MachineCard({
 
   return (
     <div className="neon-card rounded-lg border border-white/10 p-4 sm:p-5">
+      {['running', 'starting', 'stopped'].includes(machine.status) && (
+        <div className="mb-3"><StreamHostBadge host={machine.stream_host === 'rubylight' ? 'rubylight' : 'sunshine'}
+          state={machine.status === 'running' ? 'live' : machine.status === 'starting' ? 'starting' : 'stopped'}
+          note={machine.stream_hosts_both ? 'you can switch it under Connect' : undefined} /></div>
+      )}
       {/* ---- Summary row ---- */}
       <div className="flex flex-col md:flex-row md:items-center gap-3 md:gap-6">
         <div className="min-w-0 flex-1">

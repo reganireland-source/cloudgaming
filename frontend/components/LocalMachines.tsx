@@ -22,6 +22,7 @@ import { SCREENS, detectScreen, detectAllScreens, canListScreens, fitResolution,
 import LocalDiagnose from '@/components/LocalDiagnose';
 import { StreamClientPicker, NightjarPair, NightjarLaunch, useStreamClient, useStreamSettings } from '@/components/StreamClient';
 import { CLIENT_LABEL, HOST_LABEL, type StreamHost } from '@/lib/streamClient';
+import StreamHostBadge from '@/components/StreamHostBadge';
 import { sshAlias, sshSetupCommand } from '@/lib/sshHelper';
 import {
   CONNECTIONS, LOCAL_APPS, buildCheckScript, buildLaunchScript, saveAndRunCommand, localBitrateKbps, pairCommand, plainStreamCommand,
@@ -139,6 +140,9 @@ function LocalCard({ m, onChanged }: { m: LocalMachine; onChanged: () => void })
   const btn = 'btn-neon text-xs disabled:opacity-40';
   return (
     <div className="neon-card rounded-lg border border-white/10 p-4 sm:p-5 space-y-3">
+      <StreamHostBadge host={(st?.hosts?.active || m.streamHost || 'sunshine') === 'rubylight' ? 'rubylight' : 'sunshine'}
+        state={!m.online ? 'offline' : st?.sunshine === 'Running' ? 'live' : 'down'}
+        note={st?.hosts && st.hosts.installed.length > 1 ? `${HOST_LABEL[(st.hosts.active === 'rubylight' ? 'sunshine' : 'rubylight') as StreamHost]} is also installed` : undefined} />
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className={`text-[0.7rem] uppercase tracking-label border rounded px-2 py-0.5 ${m.online ? 'border-neon-lime/60 text-neon-lime' : 'border-white/20 text-slate-400'}`}>{m.online ? 'online' : 'offline'}</span>
         <span className="text-sm font-semibold text-slate-100">{m.name}</span>
