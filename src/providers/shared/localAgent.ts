@@ -39,7 +39,7 @@ import { withRubylightPins } from './streamHost';
 export const AGENT_PS1 = String.raw`# GGGH agent for a local Windows PC. Connects out to GGGH; opens nothing.
 param([string]$Mode = 'service', [string]$Sid = '', [int]$Port = 22, [string]$TargetHost = '127.0.0.1')
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '23'
+$AgentVersion = '24'
 $Dir = Join-Path $env:ProgramData 'GGGH'
 $DispDir = Join-Path $Dir 'display'
 $Log = Join-Path $Dir 'agent.log'
@@ -858,6 +858,82 @@ function Do-SunshineConfigRestore {
   return @($true, ('The previous {0} config is back and {0} restarted.' -f $HostLabel))
 }
 
+# ---------------------------------------------------------------------------
+# Mirror mode streams the PC's real monitor. With a virtual display also attached, the host would otherwise pick one
+# by itself (often the virtual one, at its own odd size), so the agent sets the host's output_name to the real monitor.
+# Only when nobody is streaming (a change restarts the host), and never over a value somebody set by hand.
+# ---------------------------------------------------------------------------
+$OutNameFile = Join-Path $Dir 'output-name.json'
+$NotPhysicalRe = 'VDD|MTT|Virtual|IddSample|Indirect|Parsec'
+$script:lastOutSync = [datetime]::MinValue
+
+function Get-ConfValue($key) {
+  if (-not (Test-Path $SunshineConf)) { return '' }
+  foreach ($l in @(Get-Content $SunshineConf -ErrorAction SilentlyContinue)) {
+    if ($l -match ('^\s*' + [regex]::Escape($key) + '\s*=\s*(.*?)\s*$')) { return [string]$Matches[1] }
+  }
+  return ''
+}
+
+# The host lists the displays it can see at start ("Currently available display devices:" and a JSON array). Newest list wins.
+function Get-PhysicalDeviceId {
+  if (-not (Test-Path $SunshineLog)) { return $null }
+  $txt = [string]::Join([Environment]::NewLine, @(Get-Content -Path $SunshineLog -Tail 6000 -ErrorAction SilentlyContinue))
+  $at = $txt.LastIndexOf('Currently available display devices:')
+  if ($at -lt 0) { return $null }
+  $start = $txt.IndexOf('[', $at)
+  if ($start -lt 0) { return $null }
+  $depth = 0; $end = -1
+  $stop = [Math]::Min($txt.Length, $start + 60000)
+  for ($i = $start; $i -lt $stop; $i++) {
+    $ch = $txt[$i]
+    if ($ch -eq '[') { $depth++ } elseif ($ch -eq ']') { $depth--; if ($depth -eq 0) { $end = $i; break } }
+  }
+  if ($end -lt 0) { return $null }
+  $devs = @()
+  try { $devs = @($txt.Substring($start, $end - $start + 1) | ConvertFrom-Json) } catch { return $null }
+  $phys = @($devs | Where-Object { $_.device_id -and $_.info -and (([string]$_.friendly_name + ' ' + [string]$_.edid.manufacturer_id) -notmatch $NotPhysicalRe) })
+  if (-not $phys.Count) { return $null }
+  $pri = @($phys | Where-Object { $_.info.primary })
+  if ($pri.Count) { return [string]$pri[0].device_id }
+  $best = @($phys | Sort-Object { [int]$_.info.resolution.width * [int]$_.info.resolution.height } -Descending)[0]
+  return [string]$best.device_id
+}
+
+function Remove-ConfKey($key) {
+  $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+  Copy-Item $SunshineConf ($SunshineConf + '.gggh-' + $stamp) -Force
+  $out = @(Get-Content $SunshineConf -ErrorAction SilentlyContinue | Where-Object { $_ -notmatch ('^\s*' + [regex]::Escape($key) + '\s*=') })
+  [IO.File]::WriteAllLines($SunshineConf, [string[]]$out, (New-Object Text.UTF8Encoding $false))
+}
+
+function Sync-OutputName($st) {
+  if (-not $st -or -not $st.gpu -or $st.streaming) { return }
+  if (((Get-Date) - $script:lastOutSync).TotalMinutes -lt 3) { return }
+  $script:lastOutSync = Get-Date
+  if (-not (Test-Path $SunshineConf)) { return }
+  $cur = Get-ConfValue 'output_name'
+  $mine = ''
+  if (Test-Path $OutNameFile) { try { $mine = [string](Get-Content $OutNameFile -Raw | ConvertFrom-Json).value } catch { } }
+  if ($cur -and $cur -ne $mine) { return }
+  if (Test-Path $HeadlessFile) {
+    if ($cur) {
+      Remove-ConfKey 'output_name'
+      Remove-Item $OutNameFile -Force -ErrorAction SilentlyContinue
+      Restart-Service -Name $SunshineService -Force
+      Log ('headless: cleared output_name so ' + $HostLabel + ' uses the virtual display')
+    }
+    return
+  }
+  $id = Get-PhysicalDeviceId
+  if (-not $id -or $cur -eq $id) { return }
+  $r = Do-SunshineConfig 'output_name' $id $false
+  if ($r[0]) {
+    (@{ value = $id } | ConvertTo-Json -Compress) | Set-Content $OutNameFile -Encoding ASCII
+    Log ('mirror: ' + $HostLabel + ' now streams the PC''s own monitor (output_name ' + $id + ')')
+  } else { Log ('mirror: could not set output_name: ' + [string]$r[1]) }
+}
+
 # Curl.exe (in every Windows 11) talks to Sunshine's self-signed HTTPS; the login goes in on stdin, not the command line.
 function Sunshine-Api($method, $path, $bodyFile) {
   $conf = 'user = "{0}:{1}"' -f $cfg.sunshineUser, $cfg.sunshinePassword
@@ -1319,6 +1395,7 @@ while ($true) {
     if (@($r.update).Count) { Try-Update $r.update }
     foreach ($c in @($r.commands)) { Run-Command $c }
     try { Watch-Headless $st } catch { Log ('headless watchdog failed: ' + $_.Exception.Message) }
+    try { Sync-OutputName $st } catch { Log ('output sync failed: ' + $_.Exception.Message) }
     if (((Get-Date) - $t0).TotalSeconds -lt 1.5) { Start-Sleep -Seconds 2 }
   } catch {
     $fails++
