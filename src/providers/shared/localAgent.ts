@@ -39,7 +39,7 @@ import { withRubylightPins } from './streamHost';
 export const AGENT_PS1 = String.raw`# GGGH agent for a local Windows PC. Connects out to GGGH; opens nothing.
 param([string]$Mode = 'service', [string]$Sid = '', [int]$Port = 22, [string]$TargetHost = '127.0.0.1')
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '25'
+$AgentVersion = '26'
 $Dir = Join-Path $env:ProgramData 'GGGH'
 $DispDir = Join-Path $Dir 'display'
 $Log = Join-Path $Dir 'agent.log'
@@ -257,6 +257,34 @@ public static class Disp {
     if ($pick.exact) { return @($true, ('Headless: the PC''s own screens are off and the virtual display is {0}x{1} at {2} Hz.' -f $m.w, $m.h, $m.f)) }
     return @($true, ('Headless, but no exact {0}x{1}: the virtual display uses {2}x{3} at {4} Hz.' -f $w, $h, $m.w, $m.h, $m.f))
   }
+  # Each mode runs ONE kind of screen. Headless: the virtual display only. Mirror: the PC's own monitor(s) only.
+  # If Windows or the driver has switched the other kind back on, take it off again. Sizes are left alone.
+  function Do-EnforceScreens($mode) {
+    $screens = @(Get-Screens)
+    $on = @($screens | Where-Object { $_.attached })
+    $isV = { param($x) ($x.desc -match $VirtRe -or $x.devid -match 'ROOT.DISPLAY|MttVDD|MTT1337') }
+    $virt = @($on | Where-Object { & $isV $_ })
+    $phys = @($on | Where-Object { -not (& $isV $_) })
+    if ($mode -eq 'headless') {
+      if (-not $virt.Count) { return @($false, 'no virtual display is on, so no screen was switched off') }
+      $keep = @($virt | Where-Object { $_.primary })[0]
+      if (-not $keep) { $keep = $virt[0] }
+      $gone = @($on | Where-Object { $_.name -ne $keep.name })
+      if (-not $gone.Count) { return @($true, 'ok') }
+      [void](Set-Dev $keep.name 0 0 $keep.w $keep.h $keep.f 0x10)
+    } else {
+      # Mirror: only when a real monitor is on (a PC with none keeps its virtual display).
+      $gone = @($virt)
+      if (-not $gone.Count -or -not $phys.Count) { return @($true, 'ok') }
+      $pk = @($phys | Where-Object { $_.primary })[0]
+      if (-not $pk) { $pk = $phys[0]; [void](Set-Dev $pk.name 0 0 $pk.w $pk.h $pk.f 0x10) }
+    }
+    foreach ($p in $gone) { [void](Set-Dev $p.name 0 0 0 0 0 0) }
+    $rc = Commit-Screens
+    if ($rc -ne 0) { return @($false, ('Windows refused to switch the extra screens off (code {0}).' -f $rc)) }
+    $names = ($gone | ForEach-Object { '{0} ({1}x{2})' -f $_.desc, $_.w, $_.h }) -join ', '
+    return @($true, ($(if ($mode -eq 'headless') { 'Headless' } else { 'Mirror' }) + ': switched off a screen that had come back: ' + $names))
+  }
   # Put the real screens back exactly where they were. $null = nothing to put back.
   function Do-RestoreTopology {
     if (-not (Test-Path $topoPath)) { return $null }
@@ -286,6 +314,9 @@ public static class Disp {
       }
       if (-not $parts.Count) { $parts += 'The screen was already as you left it.' }
       $msg = $parts -join ' '
+    } elseif ($req.action -eq 'enforce') {
+      $r = Do-EnforceScreens ([string]$req.mode)
+      $ok = [bool]$r[0]; $msg = [string]$r[1]
     } elseif ($req.action -eq 'headless') {
       $r = Do-Headless ([int]$req.width) ([int]$req.height) ([int]$req.fps)
       $ok = [bool]$r[0]; $msg = [string]$r[1]
@@ -1090,6 +1121,7 @@ function Do-Display($c, $action) {
   New-Item -ItemType Directory -Force -Path $DispDir | Out-Null
   Remove-Item (Join-Path $DispDir 'result.json') -Force -ErrorAction SilentlyContinue
   $req = @{ id = $c.id; action = $action }
+  if ($action -eq 'enforce') { $req.mode = [string]$c.args.mode }
   if ($action -eq 'set' -or $action -eq 'headless') { $req.width = [int]$c.args.width; $req.height = [int]$c.args.height; $req.fps = [int]$c.args.fps }
   ($req | ConvertTo-Json -Compress) | Set-Content (Join-Path $DispDir 'request.json') -Encoding UTF8
   Start-ScheduledTask -TaskName 'GGGH Display' | Out-Null
@@ -1200,6 +1232,22 @@ function Do-Restore($c) {
     if ($back) { $pp = Do-PowerPlan 'restore'; return @($true, ([string]$r[1] + ' Power plan put back.')) }
   }
   return $r
+}
+
+$script:lastEnforce = [datetime]::MinValue
+$script:enforceFails = 0
+function Enforce-Screens($st) {
+  # Only on a PC with a GPU that is up and reporting. Headless: once a minute. Mirror: every 5 minutes, and only if a virtual display is installed.
+  if (-not ($st -and $st.gpu)) { return }
+  $headless = (Test-Path $HeadlessFile)
+  if (-not $headless -and -not ($st.display -and $st.display.virtual)) { return }
+  $gap = $(if ($script:enforceFails -ge 3) { 600 } elseif ($headless) { 60 } else { 300 })
+  if (((Get-Date) - $script:lastEnforce).TotalSeconds -lt $gap) { return }
+  $script:lastEnforce = Get-Date
+  $c = [pscustomobject]@{ id = [guid]::NewGuid().ToString(); args = [pscustomobject]@{ mode = $(if ($headless) { 'headless' } else { 'mirror' }) } }
+  $r = Do-Display $c 'enforce'
+  if (-not $r[0]) { $script:enforceFails++; Log ('screens: ' + [string]$r[1]) }
+  else { $script:enforceFails = 0; if ([string]$r[1] -ne 'ok') { Log ([string]$r[1]) } }
 }
 
 function Watch-Headless($st) {
@@ -1502,6 +1550,7 @@ while ($true) {
     if (@($r.update).Count) { Try-Update $r.update }
     foreach ($c in @($r.commands)) { Run-Command $c }
     try { Watch-Headless $st } catch { Log ('headless watchdog failed: ' + $_.Exception.Message) }
+    try { Enforce-Screens $st } catch { Log ('screen check failed: ' + $_.Exception.Message) }
     try { Sync-OutputName $st } catch { Log ('output sync failed: ' + $_.Exception.Message) }
     if (((Get-Date) - $t0).TotalSeconds -lt 1.5) { Start-Sleep -Seconds 2 }
   } catch {

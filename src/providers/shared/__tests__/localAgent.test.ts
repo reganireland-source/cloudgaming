@@ -32,4 +32,15 @@ describe('the Windows agent scripts', () => {
     expect(AGENT_PS1).toContain("'https://localhost:' + $ApiPort");
     expect(AGENT_PS1).toContain('$cfg.rubylightPassword');
   });
+
+  it('keeps one kind of screen on: virtual only in Headless, the PC\'s own monitor only in Mirror', () => {
+    expect(AGENT_PS1).toContain('function Do-EnforceScreens');
+    expect(AGENT_PS1).toContain('function Enforce-Screens');
+    expect(AGENT_PS1).toContain('Enforce-Screens $st');
+    // Mirror only switches the virtual display off when a real monitor is on
+    expect(AGENT_PS1).toMatch(/not \$phys\.Count/);
+    // Headless refuses to blank everything when no virtual display is on
+    expect(AGENT_PS1).toContain('no virtual display is on, so no screen was switched off');
+    expect(AGENT_PS1).toMatch(/\$AgentVersion = '26'/);
+  });
 });
