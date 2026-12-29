@@ -41,20 +41,46 @@ const tail = (id: string) => String(id || '').split('/').filter(Boolean).pop() |
 const CACHE_MS = 60_000;
 const cache = new Map<string, { at: number; items?: InventoryItem[]; error?: FriendlyError }>();
 
-async function listFor(userId: string, provider: string, refresh: boolean) {
+/** How long one cloud may take to list its resources before the map moves on without it. */
+const CLOUD_TIMEOUT_MS = Number(process.env.INVENTORY_CLOUD_TIMEOUT_MS) || 30_000;
+type Entry = { at: number; items?: InventoryItem[]; error?: FriendlyError };
+const inflight = new Map<string, Promise<Entry>>();
+
+/** Ask one cloud. Runs to the end in the background and fills the cache, even if the caller stopped waiting. */
+function fetchFor(userId: string, provider: string, key: string): Promise<Entry> {
+  const running = inflight.get(key);
+  if (running) return running; // another request is already asking this cloud: share it
+  const p = (async (): Promise<Entry> => {
+    let entry: Entry;
+    try {
+      const cloud = await providerFor(userId, provider);
+      entry = { at: Date.now(), items: await cloud.listResources() };
+    } catch (error) {
+      console.error(`[Inventory] ${provider} listing failed:`, (error as Error).message);
+      entry = { at: Date.now(), error: toFriendlyError(error, provider, (error as any)?.projectId) };
+    }
+    cache.set(key, entry);
+    return entry;
+  })().finally(() => inflight.delete(key));
+  inflight.set(key, p);
+  return p;
+}
+
+async function listFor(userId: string, provider: string, refresh: boolean): Promise<Entry> {
   const key = `${userId}:${provider}`;
   const hit = cache.get(key);
   if (!refresh && hit && Date.now() - hit.at < CACHE_MS) return hit;
-  let entry: { at: number; items?: InventoryItem[]; error?: FriendlyError };
-  try {
-    const cloud = await providerFor(userId, provider);
-    entry = { at: Date.now(), items: await cloud.listResources() };
-  } catch (error) {
-    console.error(`[Inventory] ${provider} listing failed:`, (error as Error).message);
-    entry = { at: Date.now(), error: toFriendlyError(error, provider, (error as any)?.projectId) };
-  }
-  cache.set(key, entry);
-  return entry;
+  const pending = fetchFor(userId, provider, key);
+  let timer: NodeJS.Timeout | undefined;
+  const slow = new Promise<'slow'>((resolve) => { timer = setTimeout(() => resolve('slow'), CLOUD_TIMEOUT_MS); });
+  const first = await Promise.race([pending, slow]);
+  if (timer) clearTimeout(timer);
+  if (first !== 'slow') return first;
+  // This cloud is slow. One slow cloud must not hold up the whole map: show its last good answer if there is one,
+  // else say it is slow. The request keeps running, so the next look finds the answer in the cache.
+  console.error(`[Inventory] ${provider} took longer than ${CLOUD_TIMEOUT_MS / 1000}s; showing ${hit?.items ? 'its last answer' : 'an error'} for now`);
+  if (hit?.items) return hit;
+  return { at: Date.now(), error: toFriendlyError(new Error(`${provider} took longer than ${CLOUD_TIMEOUT_MS / 1000} seconds to answer`), provider) };
 }
 
 export async function getInventory(userId: string, refresh = false) {
