@@ -131,7 +131,7 @@ function LocalCard({ m, onChanged }: { m: LocalMachine; onChanged: () => void })
   };
   const rotate = async () => {
     setBusy('token');
-    try { const r = await apiFetch<{ installCommand: string; installCommandUnix: string }>(`/local-machines/${m.id}/token`, { method: 'POST', body: m.streamHost === 'rubylight' ? { streamHost: 'rubylight' } : undefined }); setNewToken(m.status?.platform === 'macos' || m.status?.platform === 'linux' ? r.installCommandUnix : r.installCommand); setConfirm(null); }
+    try { const r = await apiFetch<{ installCommand: string; installCommandUnix: string }>(`/local-machines/${m.id}/token`, { method: 'POST', body: m.streamHost === 'rubylight' ? { streamHost: 'rubylight' } : undefined }); setNewToken(m.status?.platform === 'macos' || m.status?.platform === 'linux' ? r.installCommandUnix : r.installCommand); }
     catch (e) { setNote({ ok: false, text: errText(e) }); } finally { setBusy(null); }
   };
 
@@ -226,9 +226,20 @@ function LocalCard({ m, onChanged }: { m: LocalMachine; onChanged: () => void })
       {panel === 'log' && <LogPanel id={m.id} />}
 
       {confirm === 'token' && (
-        <div className="rounded border border-neon-amber/30 p-3 text-xs text-slate-300 space-y-2">
-          <p>Make a new install command? The one on the PC now stops working; run the new one on the PC to reconnect it.</p>
-          <div className="flex gap-2"><button type="button" className="btn-neon text-xs" disabled={!!busy} onClick={rotate}>Make a new one</button><button type="button" className="text-slate-400 hover:text-slate-200 px-2" onClick={() => setConfirm(null)}>Cancel</button></div>
+        <div ref={(el) => { if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }} className="rounded border border-neon-amber/30 p-3 text-xs text-slate-300 space-y-2">
+          {newToken ? (
+            <>
+              <p>Run this on the PC (PowerShell as administrator). The old command no longer works.</p>
+              <CopyBox text={newToken} />
+              <button type="button" className="text-slate-400 hover:text-slate-200 px-2" onClick={() => setConfirm(null)}>Close</button>
+            </>
+          ) : (
+            <>
+              <p>Make a new install command? The one on the PC now stops working; run the new one on the PC to reconnect it.</p>
+              <div className="flex gap-2"><button type="button" className="btn-neon text-xs" disabled={!!busy} onClick={rotate}>{busy === 'token' ? 'Making it…' : 'Make a new one'}</button><button type="button" className="text-slate-400 hover:text-slate-200 px-2" onClick={() => setConfirm(null)}>Cancel</button></div>
+              {note && !note.ok && <p className="text-red-400">{note.text}</p>}
+            </>
+          )}
         </div>
       )}
       {confirm === 'remove' && (
