@@ -46,7 +46,7 @@ func NewDemo() *DemoBackend {
 	d := &DemoBackend{}
 	two := 15.0
 	d.machines = []*demoMachine{
-		{Machine: Machine{ID: "m-demo-1", Nickname: "SCUDRACE-ADELAIDE-DEV", Provider: "gcp", Region: "asia-southeast1", InstanceType: "g2-standard-32", Status: "running", CostPerHour: 0.85, Quality: "high", Spot: true, DiskSizeGb: 300, IP: "136.110.60.97", CreatedAt: iso(30 * time.Hour), LastStarted: iso(68 * time.Minute), AutoStopMin: &two, Standing: &Standing{DiskGb: 300, DiskMonthly: 12}, Addons: []struct{ ID string }{{"dev-base"}, {"godot"}}}, startedAt: now.Add(-68 * time.Minute)},
+		{Machine: Machine{ID: "m-demo-1", StreamHostsBoth: true, Nickname: "SCUDRACE-ADELAIDE-DEV", Provider: "gcp", Region: "asia-southeast1", InstanceType: "g2-standard-32", Status: "running", CostPerHour: 0.85, Quality: "high", Spot: true, DiskSizeGb: 300, IP: "136.110.60.97", CreatedAt: iso(30 * time.Hour), LastStarted: iso(68 * time.Minute), AutoStopMin: &two, Standing: &Standing{DiskGb: 300, DiskMonthly: 12}, Addons: []struct{ ID string }{{"dev-base"}, {"godot"}}}, startedAt: now.Add(-68 * time.Minute)},
 		{Machine: Machine{ID: "m-demo-2", Nickname: "AWS-VIRGINIA-T4", Provider: "aws", Region: "us-east-1", InstanceType: "g4dn.xlarge", Status: "stopped", CostPerHour: 0.53, Quality: "good", DiskSizeGb: 150, CreatedAt: iso(9 * 24 * time.Hour), StoppedAt: iso(5 * time.Hour), AutoStopMin: &two, Standing: &Standing{DiskGb: 150, DiskMonthly: 12}}},
 		{Machine: Machine{ID: "m-demo-3", Nickname: "AZURE-TEXAS-T4-S", Provider: "azure", Region: "southcentralus", InstanceType: "Standard_NC4as_T4_v3", Status: "shelved", CostPerHour: 0.21, Quality: "good", Spot: true, DiskSizeGb: 128, CreatedAt: iso(20 * 24 * time.Hour), ShelvedAt: iso(3 * 24 * time.Hour), Standing: &Standing{DiskGb: 128, DiskMonthly: 5, ShelfMonthly: func() *float64 { v := 1.9; return &v }()}}},
 	}
@@ -492,6 +492,17 @@ func (d *DemoBackend) LocalCommand(id, kind string, args map[string]any, waitSec
 }
 
 func (d *DemoBackend) LocalAway(id string) (string, error) { return "", nil }
+
+func (d *DemoBackend) SwitchStreamHost(id, host string) (string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, m := range d.machines {
+		if m.ID == id {
+			m.StreamHost = host
+		}
+	}
+	return "soon", nil
+}
 
 func (d *DemoBackend) SetLocalMode(id, mode string) error {
 	d.mu.Lock()

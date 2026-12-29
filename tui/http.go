@@ -278,6 +278,14 @@ func (h *HTTPBackend) LocalAway(id string) (string, error) {
 	return out.Host, nil
 }
 
+func (h *HTTPBackend) SwitchStreamHost(id, host string) (string, error) {
+	var out struct {
+		Applies string `json:"applies"`
+	}
+	err := h.call("POST", "/machines/"+url.PathEscape(id)+"/stream-host", map[string]string{"host": host}, &out)
+	return out.Applies, err
+}
+
 func (h *HTTPBackend) SetLocalMode(id, mode string) error {
 	return h.call("PATCH", "/local-machines/"+id, map[string]any{"displayMode": mode}, nil)
 }

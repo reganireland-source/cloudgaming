@@ -59,6 +59,8 @@ export interface RestoreOptions {
   displayDriver?: 'standard' | 'grid';
   /** Streaming host on the machine: "sunshine" (default) or "rubylight" (preview, Google Cloud only). */
   streamHost?: string;
+  /** Google Cloud only: build BOTH hosts into the machine, with a switch; streamHost is the one to start with. */
+  bothHosts?: boolean;
   /** Optional add-ons chosen at launch (validated by addons.ts). */
   addons?: unknown;
   /** The machine's nickname: tagged on the machine ("cg-nickname") and announced by Sunshine. */
@@ -80,6 +82,8 @@ export interface LaunchOptions {
   displayDriver?: 'standard' | 'grid';
   /** Streaming host on the machine: "sunshine" (default) or "rubylight" (preview, Google Cloud only). */
   streamHost?: string;
+  /** Google Cloud only: build BOTH hosts into the machine, with a switch; streamHost is the one to start with. */
+  bothHosts?: boolean;
   /** Optional add-ons chosen at launch (validated by addons.ts). */
   addons?: unknown;
   /** The machine's nickname: tagged on the machine ("cg-nickname") and announced by Sunshine. */
@@ -160,8 +164,13 @@ export abstract class CloudProvider {
    * before them). Applies at the next boot. false = not possible on this
    * cloud (the script there only runs at first boot).
    */
-  async refreshSetupScript(_instanceId: string, _opts: { sunshineUsername?: string; sunshinePassword?: string; autoStopMinutes: number; displayDriver: 'standard' | 'grid'; nickname?: string; addons?: unknown; streamHost?: string }): Promise<boolean> {
+  async refreshSetupScript(_instanceId: string, _opts: { sunshineUsername?: string; sunshinePassword?: string; autoStopMinutes: number; displayDriver: 'standard' | 'grid'; nickname?: string; addons?: unknown; streamHost?: string; bothHosts?: boolean }): Promise<boolean> {
     return false;
+  }
+
+  /** Tell a running or stopped machine which streaming host to use (a machine built with both hosts follows it). */
+  async setStreamHost(_instanceId: string, _host: 'sunshine' | 'rubylight'): Promise<void> {
+    throw new Error('Switching the streaming host is only possible on Google Cloud machines built with both hosts.');
   }
 
   /**

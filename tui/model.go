@@ -583,6 +583,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case screensBackMsg:
 		m.setNotice(msg.name+": "+msg.msg, false)
 		m.last["local"] = time.Time{}
+		m.last["machines"] = time.Time{}
 		return m, nil
 	case modeSavedMsg:
 		if msg.err != nil {
@@ -1156,6 +1157,8 @@ func (m *model) machinesKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if s != nil {
 			return m, m.cmdAct(s.ID, "sync", "Refresh", nil)
 		}
+	case "T":
+		return m, m.switchCloudHost(s)
 	case "p":
 		if s != nil && s.Status == "running" {
 			return m, m.whenReady(s, "Pair", (*model).pairCloud)

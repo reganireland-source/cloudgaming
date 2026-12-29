@@ -200,3 +200,26 @@ func TestSwitchHostOnAPCWithBothInstalled(t *testing.T) {
 		t.Fatal("the usual admin port is 47990")
 	}
 }
+
+func TestSwitchHostOnACloudMachineBuiltWithBoth(t *testing.T) {
+	h := nightjarHarness(t) // selects the first cloud machine (running)
+	s := h.m.selected()
+	if s == nil || !s.StreamHostsBoth {
+		t.Fatalf("the demo's first machine is built with both hosts: %+v", s)
+	}
+	h.key("T")
+	if h.m.prompt == nil || !strings.Contains(h.m.prompt.title, "Rubylight") {
+		t.Fatalf("T should offer to switch to Rubylight: %+v", h.m.prompt)
+	}
+	h.key("y")
+	h.poll()
+	if got := normHost(h.m.be.(*DemoBackend).machines[0].StreamHost); got != hostRubylight {
+		t.Fatalf("the backend should have been asked to switch: %q", got)
+	}
+	// a machine with one host says so instead of asking
+	h.m.machines[0].StreamHostsBoth = false
+	h.key("T")
+	if h.m.prompt != nil && strings.Contains(h.m.prompt.title, "Switch") {
+		t.Fatal("no switch prompt for a one-host machine")
+	}
+}

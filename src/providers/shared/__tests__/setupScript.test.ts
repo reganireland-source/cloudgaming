@@ -105,3 +105,66 @@ describe('the Rubylight setup script (preview)', () => {
     expect(buildSetupScript(base)).toContain('using the standard container');
   });
 });
+
+describe('the both-hosts setup script (Google Cloud switch)', () => {
+  const both = (host: 'sunshine' | 'rubylight' = 'sunshine') => buildSetupScript({ ...base, bothHosts: true, streamHost: host });
+
+  it('is valid bash with no placeholder left, for either starting host', () => {
+    for (const h of ['sunshine', 'rubylight'] as const) {
+      expect(bashOk(both(h))).toBe(true);
+      expect(/__RL_|__CG_|__SUN/.test(both(h))).toBe(false);
+    }
+  });
+
+  it('leaves the standard Sunshine script exactly as it was', () => {
+    expect(buildSetupScript(base)).not.toContain('hostwatch');
+    expect(buildSetupScript({ ...base, bothHosts: false })).toBe(buildSetupScript(base));
+  });
+
+  it('builds both hosts into one container, with a dispatcher in front of them', () => {
+    const script = both();
+    const a = script.indexOf('cat > "$SUN_DIR/project/start-rubylight.sh"');
+    const b = script.indexOf('\nDOCKERFILE', script.indexOf('<<DOCKERFILE')) + '\nDOCKERFILE'.length;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gggh-both-'));
+    execFileSync('bash', ['-c', `SUN_DIR='${dir}'; mkdir -p "$SUN_DIR/project"\n${script.slice(a, b)}`], { stdio: ['ignore', 'ignore', 'pipe'] });
+    const read = (f: string) => fs.readFileSync(path.join(dir, 'project', f), 'utf8');
+    const dockerfile = read('Dockerfile');
+    expect(dockerfile).toContain('cp /cloudy/bin/start-sunshine.sh /cloudy/bin/start-sunshine-orig.sh');
+    expect(dockerfile).toContain('COPY start-dispatch.sh /cloudy/bin/start-dispatch.sh');
+    expect(dockerfile).toContain('COPY start-rubylight.sh /cloudy/bin/start-rubylight.sh');
+    expect(dockerfile).toContain('9fe8b0dee23178a37496967ca1bcc21c2a11a913e01d4ae72c331f49a6b236a0  /tmp/rubylight.deb');
+    expect(dockerfile.indexOf('envsubst <')).toBeLessThan(dockerfile.indexOf('start-sunshine-orig.sh'));
+    // the dispatcher runs the host named in the marker file, Sunshine when it says anything else
+    const dispatch = read('start-dispatch.sh');
+    fs.rmSync(dir, { recursive: true, force: true });
+    execFileSync('bash', ['-n'], { input: dispatch, stdio: ['pipe', 'ignore', 'pipe'] });
+    const run = (marker: string | null, rubylightPresent = true) => {
+      const d = fs.mkdtempSync(path.join(os.tmpdir(), 'gggh-disp-'));
+      const stub = (name: string) => { const f = path.join(d, name); fs.writeFileSync(f, `#!/bin/sh\necho ${name}\n`, { mode: 0o755 }); return f; };
+      const sun = stub('sunshine-orig'), rl = stub('rubylight'), bin = stub('butterpollo');
+      if (marker !== null) fs.writeFileSync(path.join(d, 'stream-host'), marker + '\n');
+      const text = dispatch
+        .replace('/cloudy/bin/start-rubylight.sh', rl).replace('/cloudy/bin/start-rubylight.sh', rl)
+        .replace('/usr/lib/rubylight/butterpollo', rubylightPresent ? bin : path.join(d, 'missing')).replace('/usr/lib/rubylight/butterpollo', rubylightPresent ? bin : path.join(d, 'missing'))
+        .replace('/cloudy/bin/start-sunshine-orig.sh', sun);
+      const out = execFileSync('bash', ['-c', text], { env: { ...process.env, CLOUDYPAD_DATA_DIR: d } }).toString().trim();
+      fs.rmSync(d, { recursive: true, force: true });
+      return out;
+    };
+    expect(run('rubylight')).toBe('rubylight');
+    expect(run('sunshine')).toBe('sunshine-orig');
+    expect(run(null)).toBe('sunshine-orig');
+    expect(run('garbage')).toBe('sunshine-orig');
+    expect(run('rubylight', false)).toBe('sunshine-orig'); // Rubylight not there: never a machine with no host
+  });
+
+  it('starts the host the instance metadata names, installs the watcher, and the watcher can roll back', () => {
+    const script = both('rubylight');
+    expect(script).toContain("H0='rubylight'");
+    expect(script).toContain('instance/attributes/stream-host');
+    expect(script.indexOf('H0=')).toBeLessThan(script.indexOf('docker compose up'));
+    expect(script.indexOf('cloudgaming-hostwatch.service')).toBeLessThan(script.indexOf('stage 100 ready'));
+    expect(script).toContain('back on $prev'); // the old host is put back if the new one does not answer
+    expect(script).toContain('docker restart cloudy');
+  });
+});

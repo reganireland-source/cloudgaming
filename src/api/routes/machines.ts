@@ -68,7 +68,7 @@ export function sendRouteError(res: Response, error: unknown, fallback: string) 
 // The columns the frontend needs. connection_secret is deliberately NOT listed.
 const MACHINE_COLUMNS = `id, provider, region, instance_type, instance_id, status, cost_per_hour, streaming_quality,
   game_title, spot, disk_size_gb, ip_address, last_error, created_at, last_started, last_synced_at, snapshot_id,
-  shelved_at, stopped_at, auto_shelve_days, auto_stop_minutes, display_driver, nickname, addons`;
+  shelved_at, stopped_at, auto_shelve_days, auto_stop_minutes, display_driver, nickname, addons, stream_host, stream_hosts_both`;
 
 /**
  * What a machine costs per month while you AREN'T playing, and what it would
@@ -228,6 +228,7 @@ router.post('/', async (req: Request, res: Response) => {
       nickname: typeof req.body?.nickname === 'string' ? req.body.nickname : undefined,
       addons: req.body?.addons,
       streamHost: req.body?.streamHost, // "rubylight" = preview (Google Cloud only); anything else = Sunshine
+      bothHosts: req.body?.bothHosts === true, // build both hosts in, with a switch (Google Cloud only)
     });
     res.status(202).json(started);
   } catch (error) {
@@ -400,6 +401,14 @@ router.get('/:id/connection', async (req: Request, res: Response) => {
 });
 
 /** POST /api/machines/:id/pair — one-click Moonlight pairing (see MachineService.pair). */
+router.post('/:id/stream-host', async (req: Request, res: Response) => {
+  try {
+    res.json(await MachineService.switchStreamHost(req.userId!, req.params.id, req.body?.host));
+  } catch (error) {
+    sendRouteError(res, error, 'Failed to switch the streaming host');
+  }
+});
+
 router.post('/:id/pair', async (req: Request, res: Response) => {
   try {
     const pin = typeof req.body?.pin === 'string' && /^\d{4}$/.test(req.body.pin) ? req.body.pin : undefined;

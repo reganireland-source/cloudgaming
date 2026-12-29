@@ -217,6 +217,9 @@ func (m *model) hintPairs() [][2]string {
 					[2]string{"u", "update script"}, [2]string{"U", "update+restart"}, [2]string{"R", "resume setup"}, [2]string{"$", "spot/on-demand"},
 					[2]string{"y", "sync"}, [2]string{"D", "delete"}, [2]string{"w", "window"}, [2]string{"c", "copy password"}, [2]string{"v", "show password"},
 					[2]string{"C", "copy IP"}, [2]string{"o", "open Sunshine"}, [2]string{"J K", "scroll"})
+				if s.StreamHostsBoth {
+					p = append(p, [2]string{"T", "switch Sunshine/Rubylight"})
+				}
 			case s.Status == "stopped":
 				p = append(p, [2]string{"s", "start"}, [2]string{"z", "shelve"}, [2]string{"e", "rename"}, [2]string{"$", "spot/on-demand"},
 					[2]string{"R", "resume setup"}, [2]string{"y", "sync"}, [2]string{"D", "delete"}, [2]string{"C", "copy IP"}, [2]string{"J K", "scroll"})

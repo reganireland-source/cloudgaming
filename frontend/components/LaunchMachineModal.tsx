@@ -73,8 +73,10 @@ export default function LaunchMachineModal({ onClose, onLaunched, preset }: { on
   const [bigScreen, setBigScreen] = useState(false); // EXPERIMENTAL GRID driver
   const [addons, setAddons] = useState<AddonChoice>({});
   const { host: defaultHost } = useStreamSettings(); // the software chosen under Stream settings pre-fills this
-  const [rubylight, setRubylight] = useState(defaultHost === 'rubylight'); // PREVIEW: Rubylight instead of Sunshine (Google Cloud only)
-  useEffect(() => setRubylight(defaultHost === 'rubylight'), [defaultHost]);
+  // PREVIEW (Google Cloud only): build Rubylight in beside Sunshine, with a switch. The account's preferred software picks which one starts.
+  const [both, setBoth] = useState(defaultHost === 'rubylight');
+  const [startRl, setStartRl] = useState(defaultHost === 'rubylight');
+  useEffect(() => { setBoth(defaultHost === 'rubylight'); setStartRl(defaultHost === 'rubylight'); }, [defaultHost]);
   // "What is this machine for?": sets size requirements, disk and add-ons; all stay editable.
   const [purposeId, setPurposeId] = useState('');
   const [intensity, setIntensity] = useState<Intensity>('standard');
@@ -207,7 +209,7 @@ export default function LaunchMachineModal({ onClose, onLaunched, preset }: { on
     try {
       const res = await apiFetch<{ machineId: string; operationId: string }>('/machines', {
         method: 'POST',
-        body: { provider, region, shapeId, diskSizeGb: diskGb, spot, gameTitle: game || undefined, quality, autoStopMinutes: autoStop, autoShelveDays: autoShelve || null, bigScreen: bigScreen && bigOk, nickname: nickname.trim() || undefined, addons: addonsBody(addons), ...(rubylight && provider === 'gcp' ? { streamHost: 'rubylight' } : {}) },
+        body: { provider, region, shapeId, diskSizeGb: diskGb, spot, gameTitle: game || undefined, quality, autoStopMinutes: autoStop, autoShelveDays: autoShelve || null, bigScreen: bigScreen && bigOk, nickname: nickname.trim() || undefined, addons: addonsBody(addons), ...(both && provider === 'gcp' ? { bothHosts: true, streamHost: startRl ? 'rubylight' : 'sunshine' } : {}) },
       });
       setOperationId(res.operationId);
       onLaunched(); // show the new "creating" machine in the list straight away
@@ -403,16 +405,28 @@ export default function LaunchMachineModal({ onClose, onLaunched, preset }: { on
 
                   {/* Streaming software (preview): Google Cloud only so far */}
                   {provider === 'gcp' && (
-                    <label className="flex items-start gap-3 text-sm rounded border p-3 text-slate-300 border-neon-cyan/30 cursor-pointer">
-                      <input type="checkbox" className="mt-1" checked={rubylight} onChange={(e) => setRubylight(e.target.checked)} />
-                      <span>
-                        <span className="text-neon-cyan">Use Rubylight instead of Sunshine</span> <span className="text-slate-500">(preview)</span>
-                        <span className="block text-xs text-slate-500 mt-1">
-                          A Sunshine-compatible streaming host, tried here on a Google L4 machine. It pairs with <strong>Nightjar</strong> (not Moonlight) from outside the
-                          machine&apos;s network, and the Moonlight Web (browser) player is not set up for it. Not tested with a real client stream yet. Leave off for the usual Sunshine.
+                    <div className="text-sm rounded border p-3 text-slate-300 border-neon-cyan/30 space-y-2">
+                      <label className="flex items-start gap-3 cursor-pointer">
+                        <input type="checkbox" className="mt-1" checked={both} onChange={(e) => setBoth(e.target.checked)} />
+                        <span>
+                          <span className="text-neon-cyan">Also install Rubylight, so you can switch between it and Sunshine</span> <span className="text-slate-500">(preview)</span>
+                          <span className="block text-xs text-slate-500 mt-1">
+                            Both live on the machine and use the same address and ports; one runs at a time and you switch from the machine&apos;s Connect tab. Rubylight pairs
+                            with <strong>Nightjar</strong> (not Moonlight) from outside the machine&apos;s network, the browser player isn&apos;t set up for it, and it has not been tested
+                            with a real client stream yet. Leave off for the usual Sunshine only. Adds a few minutes to the first setup.
+                          </span>
                         </span>
-                      </span>
-                    </label>
+                      </label>
+                      {both && (
+                        <div className="flex flex-wrap items-center gap-2 text-xs pl-7" role="radiogroup" aria-label="Start with">
+                          <span className="text-slate-500">Start with</span>
+                          {([false, true] as const).map((rl) => (
+                            <button key={String(rl)} type="button" role="radio" aria-checked={startRl === rl} onClick={() => setStartRl(rl)}
+                              className={`px-3 py-1 rounded border ${startRl === rl ? 'border-neon-cyan text-neon-cyan' : 'border-white/10 text-slate-400 hover:text-slate-200'}`}>{rl ? 'Rubylight' : 'Sunshine'}</button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   )}
 
                   {/* This exact combination (tier × spot × big screen) against the region's quota. */}

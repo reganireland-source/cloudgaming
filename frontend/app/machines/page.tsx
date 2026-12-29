@@ -49,6 +49,7 @@ import TelemetryPanel from '@/components/TelemetryPanel';
 import { byMachineOrder, isDeadStatus } from '@/lib/machineOrder';
 import FriendlyErrorCard from '@/components/FriendlyErrorCard';
 import MachineConnectionPanel, { type ConnectionInfo } from '@/components/MachineConnectionPanel';
+import StreamHostSwitch from '@/components/StreamHostSwitch';
 import ArchitectureDiagram from '@/components/ArchitectureDiagram';
 import ThemedSelect from '@/components/ThemedSelect';
 import { byDistance, useMyPlace } from '@/lib/myPlace';
@@ -78,6 +79,9 @@ interface Machine {
   standing: Standing | null;
   display_driver?: 'standard' | 'grid';
   addons?: Array<{ id: string }>;
+  /** The streaming software on it, and whether it was built with both (a switch). */
+  stream_host?: 'sunshine' | 'rubylight';
+  stream_hosts_both?: boolean;
 }
 
 /** Monthly cost while not playing (see standingFor in src/api/routes/machines.ts). */
@@ -788,9 +792,12 @@ function MachineCard({
           {machine.status === 'shelved'
             ? <p className="text-xs text-slate-500">Shelved — restore it to connect. Moonlight&apos;s pairing is kept; only the IP address changes.</p>
             : ['running', 'stopped', 'starting'].includes(machine.status)
-            ? <MachineConnectionPanel machineId={machine.id} name={machine.nickname} status={machine.status} quality={machine.streaming_quality} onStage={setStage} bigScreen={machine.display_driver === 'grid'}
+            ? <>
+              {machine.stream_hosts_both && ['running', 'stopped'].includes(machine.status) && <StreamHostSwitch machineId={machine.id} host={machine.stream_host || 'sunshine'} status={machine.status} onChanged={onOpFinished} />}
+              <MachineConnectionPanel machineId={machine.id} name={machine.nickname} status={machine.status} quality={machine.streaming_quality} onStage={setStage} bigScreen={machine.display_driver === 'grid'}
                 onResume={activeOp ? undefined : () => onAction(machine, 'resume-setup')} onStatusChange={onOpFinished}
                 onResumeOnDemand={activeOp || !machine.spot || !PRICING_IN_PLACE.has(machine.provider) ? undefined : () => onAction(machine, 'pricing', { spot: false, start: true })} />
+              </>
             : <p className="text-xs text-slate-500">Connection details appear once the machine exists and is running.</p>}
         </div>
       )}

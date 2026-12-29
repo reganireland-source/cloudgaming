@@ -408,7 +408,7 @@ export class GCPProvider extends CloudProvider {
     config: ProviderConfig,
     options: { spot: boolean; diskSizeGb: number; sourceSnapshot?: string;
                sunshineUsername: string; sunshinePassword: string; autoStopMinutes?: number;
-               displayDriver?: 'standard' | 'grid'; nickname?: string; addons?: unknown; streamHost?: string }
+               displayDriver?: 'standard' | 'grid'; nickname?: string; addons?: unknown; streamHost?: string; bothHosts?: boolean }
   ): Promise<{ instanceId: string; ipAddress: string; costPerHour: number }> {
     const shape = findShape(config.instanceType);
     if (!shape) {
@@ -518,7 +518,9 @@ export class GCPProvider extends CloudProvider {
           : { onHostMaintenance: 'TERMINATE', automaticRestart: true, provisioningModel: 'STANDARD' },
         metadata: {
           items: [
-            { key: 'startup-script', value: buildSetupScript({ sunshineUsername: options.sunshineUsername, sunshinePassword: options.sunshinePassword, autoStopMinutes: options.autoStopMinutes, displayDriver: options.displayDriver, gridSource: 'gcp', serverName: options.nickname, addons: options.addons, streamHost: options.streamHost, devSshKeys: this.devSshKeys }) },
+            { key: 'startup-script', value: buildSetupScript({ sunshineUsername: options.sunshineUsername, sunshinePassword: options.sunshinePassword, autoStopMinutes: options.autoStopMinutes, displayDriver: options.displayDriver, gridSource: 'gcp', serverName: options.nickname, addons: options.addons, streamHost: options.streamHost, bothHosts: options.bothHosts, devSshKeys: this.devSshKeys }) },
+            // A machine built with both hosts follows this item (the watcher on it); the app changes it to switch.
+            ...(options.bothHosts ? [{ key: 'stream-host', value: options.streamHost === 'rubylight' ? 'rubylight' : 'sunshine' }] : []),
             // Read by the machine at every boot (rename in the app = update this).
             ...(options.nickname ? [{ key: 'cg-nickname', value: options.nickname }] : []),
             { key: 'sunshine-username', value: options.sunshineUsername },
@@ -585,6 +587,7 @@ export class GCPProvider extends CloudProvider {
       nickname: options.nickname,
       addons: options.addons,
       streamHost: options.streamHost,
+      bothHosts: options.bothHosts,
     });
   }
 
@@ -609,6 +612,17 @@ export class GCPProvider extends CloudProvider {
     return true;
   }
 
+  /** Set the instance's "stream-host" metadata item: a machine built with both hosts follows it within about 15 seconds (or at its next start). */
+  async setStreamHost(instanceId: string, host: 'sunshine' | 'rubylight'): Promise<void> {
+    const { zone, name } = this.splitId(instanceId);
+    const [inst] = await this.instances.get({ project: this.projectId, zone, instance: name });
+    const items: Array<{ key: string; value: string }> = (inst.metadata?.items || []).filter((i: { key: string }) => i.key !== 'stream-host');
+    items.push({ key: 'stream-host', value: host });
+    await this.report('info', `Telling ${name} to use ${host === 'rubylight' ? 'Rubylight' : 'Sunshine'}…`);
+    const [lro] = await this.instances.setMetadata({ project: this.projectId, zone, instance: name, metadataResource: { fingerprint: inst.metadata?.fingerprint, items } } as any);
+    await this.waitZoneOp(lro, zone);
+  }
+
   /**
    * Google re-runs the "startup-script" metadata at every boot, and the
    * script installs itself when it differs from the copy on the machine
@@ -616,7 +630,7 @@ export class GCPProvider extends CloudProvider {
    * current script here upgrades the machine at its next start. Finished
    * setup steps are skipped; games and settings are untouched.
    */
-  async refreshSetupScript(instanceId: string, opts: { sunshineUsername?: string; sunshinePassword?: string; autoStopMinutes: number; displayDriver: 'standard' | 'grid'; nickname?: string; addons?: unknown; streamHost?: string }): Promise<boolean> {
+  async refreshSetupScript(instanceId: string, opts: { sunshineUsername?: string; sunshinePassword?: string; autoStopMinutes: number; displayDriver: 'standard' | 'grid'; nickname?: string; addons?: unknown; streamHost?: string; bothHosts?: boolean }): Promise<boolean> {
     const { zone, name } = this.splitId(instanceId);
     const [inst] = await this.instances.get({ project: this.projectId, zone, instance: name });
     const items: Array<{ key: string; value: string }> = inst.metadata?.items || [];
@@ -624,7 +638,7 @@ export class GCPProvider extends CloudProvider {
     const sunshineUsername = opts.sunshineUsername || get('sunshine-username');
     const sunshinePassword = opts.sunshinePassword || get('sunshine-password');
     if (!sunshineUsername || !sunshinePassword) throw new Error('The machine\'s streaming login isn\'t stored with it, so its script can\'t be rebuilt.');
-    const script = buildSetupScript({ sunshineUsername, sunshinePassword, autoStopMinutes: opts.autoStopMinutes, displayDriver: opts.displayDriver, gridSource: 'gcp', serverName: opts.nickname || get('cg-nickname'), addons: opts.addons, streamHost: opts.streamHost, devSshKeys: this.devSshKeys });
+    const script = buildSetupScript({ sunshineUsername, sunshinePassword, autoStopMinutes: opts.autoStopMinutes, displayDriver: opts.displayDriver, gridSource: 'gcp', serverName: opts.nickname || get('cg-nickname'), addons: opts.addons, streamHost: opts.streamHost, bothHosts: opts.bothHosts, devSshKeys: this.devSshKeys });
     const next = items.filter((i) => i.key !== 'startup-script');
     next.push({ key: 'startup-script', value: script });
     await this.report('info', `Writing the current setup script to ${name} (used from its next start)…`);
@@ -1042,6 +1056,7 @@ export class GCPProvider extends CloudProvider {
       nickname: opts.nickname,
       addons: opts.addons,
       streamHost: opts.streamHost,
+      bothHosts: opts.bothHosts,
     });
     return { instanceId, ipAddress };
   }

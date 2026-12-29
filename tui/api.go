@@ -51,29 +51,30 @@ type Standing struct {
 }
 
 type Machine struct {
-	ID             string                `json:"id"`
-	Nickname       string                `json:"nickname"`
-	Provider       string                `json:"provider"`
-	Region         string                `json:"region"`
-	InstanceType   string                `json:"instance_type"`
-	Status         string                `json:"status"`
-	CostPerHour    float64               `json:"cost_per_hour"`
-	Quality        string                `json:"streaming_quality"`
-	GameTitle      string                `json:"game_title"`
-	Spot           bool                  `json:"spot"`
-	DiskSizeGb     float64               `json:"disk_size_gb"`
-	IP             string                `json:"ip_address"`
-	LastError      map[string]any        `json:"last_error"`
-	CreatedAt      string                `json:"created_at"`
-	LastStarted    string                `json:"last_started"`
-	StoppedAt      string                `json:"stopped_at"`
-	ShelvedAt      string                `json:"shelved_at"`
-	AutoStopMin    *float64              `json:"auto_stop_minutes"`
-	AutoShelveDays *float64              `json:"auto_shelve_days"`
-	DisplayDriver  string                `json:"display_driver"`
-	StreamHost     string                `json:"stream_host"` // the software on the machine: "sunshine" (or empty) or "rubylight"
-	Addons         []struct{ ID string } `json:"addons"`
-	Standing       *Standing             `json:"standing"`
+	ID              string                `json:"id"`
+	Nickname        string                `json:"nickname"`
+	Provider        string                `json:"provider"`
+	Region          string                `json:"region"`
+	InstanceType    string                `json:"instance_type"`
+	Status          string                `json:"status"`
+	CostPerHour     float64               `json:"cost_per_hour"`
+	Quality         string                `json:"streaming_quality"`
+	GameTitle       string                `json:"game_title"`
+	Spot            bool                  `json:"spot"`
+	DiskSizeGb      float64               `json:"disk_size_gb"`
+	IP              string                `json:"ip_address"`
+	LastError       map[string]any        `json:"last_error"`
+	CreatedAt       string                `json:"created_at"`
+	LastStarted     string                `json:"last_started"`
+	StoppedAt       string                `json:"stopped_at"`
+	ShelvedAt       string                `json:"shelved_at"`
+	AutoStopMin     *float64              `json:"auto_stop_minutes"`
+	AutoShelveDays  *float64              `json:"auto_shelve_days"`
+	DisplayDriver   string                `json:"display_driver"`
+	StreamHost      string                `json:"stream_host"`       // the software on the machine: "sunshine" (or empty) or "rubylight"
+	StreamHostsBoth bool                  `json:"stream_hosts_both"` // built with both, so it can be switched (Google Cloud)
+	Addons          []struct{ ID string } `json:"addons"`
+	Standing        *Standing             `json:"standing"`
 }
 
 func (m Machine) Name() string {
@@ -199,7 +200,8 @@ type LaunchReq struct {
 	AutoShelveDays  *int           `json:"autoShelveDays"`
 	Nickname        string         `json:"nickname,omitempty"`
 	Addons          []AddonRequest `json:"addons"`
-	StreamHost      string         `json:"streamHost,omitempty"` // "rubylight" = preview (Google Cloud only); empty = Sunshine
+	StreamHost      string         `json:"streamHost,omitempty"` // the host to start with: "rubylight" = preview (Google Cloud only); empty = Sunshine
+	BothHosts       bool           `json:"bothHosts,omitempty"`  // build both hosts in, with a switch (Google Cloud only)
 }
 
 type AddonRequest struct {
@@ -421,6 +423,8 @@ type Backend interface {
 	LocalAway(id string) (string, error)
 	// SetLocalMode remembers "mirror" or "headless" as the PC's default.
 	SetLocalMode(id, mode string) error
+	// SwitchStreamHost turns a cloud machine built with both hosts over to "sunshine" or "rubylight".
+	SwitchStreamHost(id, host string) (applies string, err error)
 	// costs, billing and quotas
 	Inventory(refresh bool) (*Inventory, error)
 	CostsDaily(days int) ([]CostDay, error)

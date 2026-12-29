@@ -81,6 +81,8 @@ export interface LaunchRequest {
   addons?: unknown;
   /** Streaming host: "sunshine" (default) or "rubylight" (preview, Google Cloud only). */
   streamHost?: unknown;
+  /** true = build both Sunshine and Rubylight into the machine, with a switch (Google Cloud only). */
+  bothHosts?: unknown;
 }
 
 /** Auto-shelve choices the UI offers (days stopped). */
@@ -211,6 +213,10 @@ export class MachineService {
     if (streamHost === 'rubylight' && req.provider !== 'gcp') {
       throw new MachineRequestError(400, 'Rubylight on a cloud machine is only available on Google Cloud so far.', 'Use Sunshine, or launch on Google Cloud.');
     }
+    const bothHosts = req.bothHosts === true;
+    if (bothHosts && req.provider !== 'gcp') {
+      throw new MachineRequestError(400, 'A machine with both Sunshine and Rubylight is only available on Google Cloud so far.', 'Use Sunshine, or launch on Google Cloud.');
+    }
     let addons;
     try { addons = validateAddons(req.addons); } catch (e: any) { throw new MachineRequestError(400, e.message, 'Pick add-ons from the list.'); }
     const region = catalog.regions.find((r) => r.id === req.region);
@@ -275,6 +281,7 @@ export class MachineService {
     );
     // Only a non-default host is written, so launches keep working on a database that hasn't had migration 035 yet.
     if (streamHost !== 'sunshine') await query('UPDATE machines SET stream_host = $2 WHERE id = $1', [machineId, streamHost]);
+    if (bothHosts) await query('UPDATE machines SET stream_hosts_both = TRUE WHERE id = $1', [machineId]);
 
     // ---- 3. Create it in the background, narrating every step --------------
     const op = await Operation.start({
@@ -312,6 +319,7 @@ export class MachineService {
             nickname,
             addons,
             streamHost,
+            bothHosts,
           }
         );
 
@@ -606,7 +614,7 @@ export class MachineService {
         const renamed = await nicknameAfter(userId, machine, { bigScreen: on });
         await provider.refreshSetupScript(machine.instance_id, {
           sunshineUsername: login.username, sunshinePassword: login.password,
-          autoStopMinutes: machine.auto_stop_minutes ?? 15, displayDriver: driver, nickname: renamed, addons: machine.addons, streamHost: asStreamHost(machine.stream_host),
+          autoStopMinutes: machine.auto_stop_minutes ?? 15, displayDriver: driver, nickname: renamed, addons: machine.addons, streamHost: asStreamHost(machine.stream_host), bothHosts: !!machine.stream_hosts_both,
         });
         await query('UPDATE machines SET display_driver = $2, cost_per_hour = $3, nickname = $4 WHERE id = $1', [machineId, driver, cost, renamed]);
         if (renamed !== machine.nickname) await provider.setNickname(machine.instance_id, renamed).catch(() => false);
@@ -739,7 +747,7 @@ export class MachineService {
       if ((provider as any).projectId) op.projectId = (provider as any).projectId;
       await provider.refreshSetupScript(machine.instance_id, {
         sunshineUsername: login.username, sunshinePassword: login.password,
-        autoStopMinutes: machine.auto_stop_minutes ?? 15, displayDriver: machine.display_driver === 'grid' ? 'grid' : 'standard', nickname: machine.nickname || undefined, addons: machine.addons, streamHost: asStreamHost(machine.stream_host),
+        autoStopMinutes: machine.auto_stop_minutes ?? 15, displayDriver: machine.display_driver === 'grid' ? 'grid' : 'standard', nickname: machine.nickname || undefined, addons: machine.addons, streamHost: asStreamHost(machine.stream_host), bothHosts: !!machine.stream_hosts_both,
       });
       DISK_CACHE.delete(machineId);
       if (restart && machine.status === 'running') {
@@ -1014,6 +1022,7 @@ export class MachineService {
           nickname: restoredName,
           addons: machine.addons,
           streamHost: asStreamHost(machine.stream_host),
+          bothHosts: !!machine.stream_hosts_both,
         });
         const costPerHour = (catalog.estimateHourly(shape.id, regionId, !!machine.spot) + (machine.display_driver === 'grid' ? catalog.bigScreen.extraPerHour : 0)) || Number(machine.cost_per_hour) || 0;
         await setStatus(machineId, 'running', {
@@ -1230,6 +1239,27 @@ export class MachineService {
    * Sunshine uses a self-signed HTTPS certificate, so certificate checking is
    * turned off for THIS request only; the admin password still protects it.
    */
+  /**
+   * Switch a machine built with both hosts: tell the machine (its "stream-host" instance metadata item, which a watcher on it
+   * follows within about 15 seconds, or at its next start when it is off) and remember it, so pairing follows the right flow.
+   */
+  static async switchStreamHost(userId: string, machineId: string, hostIn: unknown): Promise<{ streamHost: 'sunshine' | 'rubylight'; applies: 'soon' | 'at the next start' }> {
+    if (hostIn !== 'sunshine' && hostIn !== 'rubylight') throw new MachineRequestError(400, 'The streaming host is "sunshine" or "rubylight".');
+    const host: 'sunshine' | 'rubylight' = hostIn;
+    const machine = await loadOwnedMachine(machineId, userId);
+    if (machine.provider !== 'gcp' || !machine.stream_hosts_both) {
+      throw new MachineRequestError(409, 'This machine was built with one streaming host, so it has nothing to switch to.', 'Launch a Google Cloud machine with both hosts to switch between them.');
+    }
+    if (!machine.instance_id || !['running', 'stopped'].includes(machine.status)) {
+      throw new MachineRequestError(409, 'The machine must be running or stopped to switch its streaming host.', 'Wait for it to finish starting or stopping.');
+    }
+    if (asStreamHost(machine.stream_host) === host) return { streamHost: host, applies: machine.status === 'running' ? 'soon' : 'at the next start' };
+    const provider = await providerFor(userId, machine.provider);
+    await provider.setStreamHost(machine.instance_id, host);
+    await query('UPDATE machines SET stream_host = $2 WHERE id = $1', [machineId, host]);
+    return { streamHost: host, applies: machine.status === 'running' ? 'soon' : 'at the next start' };
+  }
+
   static async pair(userId: string, machineId: string, suppliedPin?: string): Promise<{ operationId: string; pin: string; host: string }> {
     const machine = await loadOwnedMachine(machineId, userId);
     if (machine.status !== 'running' || !machine.ip_address) {

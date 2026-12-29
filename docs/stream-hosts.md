@@ -103,3 +103,25 @@ with its own base port (48589, or the next free range) and fresh settings, so de
 - **Clients:** Rubylight beside Sunshine is reached as `<PC address>:<its port>`; Nightjar 8.1.2 and later also finds it by itself.
 - **Not verified on a real PC:** the profile folder and port discovery, and the switch itself, have been run only against
   simulated services. If the profile folder cannot be found the agent falls back to Rubylight's usual folder.
+
+## Both hosts on one Google Cloud machine (switch)
+
+Launch with `bothHosts: true` (web: "Also install Rubylight, so you can switch between it and Sunshine"; TUI: key `W` set to Rubylight
+builds both and starts Rubylight). `streamHost` is the host to start with. Migration 037 adds `machines.stream_hosts_both`.
+
+- **One container, two launchers.** The apps image gets the pinned Rubylight .deb and both launchers. supervisord's `sunshine`
+  program runs a dispatcher (`start-sunshine.sh`) that starts whichever host `/cloudy/data/stream-host` names (default Sunshine;
+  Sunshine's own launcher is kept as `start-sunshine-orig.sh`). Same ports, same health check, so firewall rules, addresses and the
+  browser player are unchanged. Settings and pairings stay separate (`/cloudy/conf/sunshine` and `/cloudy/data/rubylight`).
+- **How the switch reaches the machine.** There is no SSH and no inbound channel, so the app sets the instance metadata item
+  `stream-host` (`POST /api/machines/:id/stream-host {host}`, `GCPProvider.setStreamHost`). A watcher service on the machine
+  (`cloudgaming-hostwatch`) polls the metadata server every 15 s, writes the marker file, runs `docker restart cloudy` and waits for
+  the admin API to answer. If it doesn't, it puts the old host back and restarts again; it also refuses Rubylight when the build
+  fell back to the standard container. Results go to the serial console as `CLOUDGAMING_HOST ...` lines (not parsed by the app yet).
+  A switch while the machine is stopped is applied at its next start (the setup script reads the metadata item before it starts the container).
+- **State.** `machines.stream_host` follows the switch, so pairing picks the right flow (Rubylight: Nightjar; Moonlight cannot pair
+  with it from outside the network).
+- **Verified:** the generated script is valid bash, the Dockerfile and dispatcher are exercised by tests, and the watcher was run
+  against stubbed `curl`/`docker` for a switch, switching back, a new host that won't answer (rollback), Rubylight not built in, and
+  junk metadata. **Not verified on a real machine:** the full path (image build with both hosts, metadata change, container restart,
+  a client streaming from each host).

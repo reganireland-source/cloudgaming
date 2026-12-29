@@ -100,6 +100,11 @@ export interface SetupScriptOptions {
    * (preview: see rubylightCloud.ts and docs/stream-hosts.md). Anything else means Sunshine.
    */
   streamHost?: string;
+  /**
+   * Google Cloud only: build BOTH Sunshine and Rubylight into the machine, with a switch (see rubylightCloud.ts).
+   * streamHost is then the host to start with.
+   */
+  bothHosts?: boolean;
 }
 
 /** Characters allowed in a nickname (also safe inside quotes in bash and YAML). */
@@ -136,7 +141,8 @@ export function buildSetupScript(opts: SetupScriptOptions): string {
   const pass = bashSafe(opts.sunshinePassword, 'Sunshine password');
   const passB64 = bashSafe(Buffer.from(pass).toString('base64'), 'Sunshine password', /^[A-Za-z0-9+/=]+$/);
   const minutes = Math.max(0, Math.min(24 * 60, Math.round(Number(opts.autoStopMinutes ?? 15)) || 0));
-  const template = opts.streamHost === 'rubylight' ? applyRubylightOverlay(SCRIPT_TEMPLATE) : SCRIPT_TEMPLATE;
+  const template = opts.bothHosts ? applyBothHostsOverlay(SCRIPT_TEMPLATE, opts.streamHost === 'rubylight' ? 'rubylight' : 'sunshine')
+    : opts.streamHost === 'rubylight' ? applyRubylightOverlay(SCRIPT_TEMPLATE) : SCRIPT_TEMPLATE;
   return compactScript(template
     .split('__SUN_NAME__').join(opts.serverName && NICKNAME_RE.test(opts.serverName) ? opts.serverName : 'Cloud Gaming PC')
     .split('__SUN_USER__').join(user)
@@ -1405,7 +1411,7 @@ import { AGENT_SOURCE, AGENT_SHA256 } from './agent';
 import { addonRunnerLines } from './addons';
 import { MLWEB_PAIR_SOURCE, MLWEB_PAIR_SHA256 } from './mlwebPair';
 import { ADD_APPS_SOURCE, ADD_APPS_SHA256 } from './addApps';
-import { applyRubylightOverlay } from './rubylightCloud';
+import { applyBothHostsOverlay, applyRubylightOverlay } from './rubylightCloud';
 export type { SetupStage };
 
 /** One 15-second telemetry sample from the on-machine agent (fields: see shared/agent.ts). */

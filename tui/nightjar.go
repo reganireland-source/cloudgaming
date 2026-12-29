@@ -288,6 +288,45 @@ func (m *model) switchHost(lp *LocalMachine) tea.Cmd {
 		})
 }
 
+// switchCloudHost: "T" on a cloud machine built with both hosts: the machine turns the other one on (about a minute).
+func (m *model) switchCloudHost(s *Machine) tea.Cmd {
+	if s == nil {
+		return nil
+	}
+	if !s.StreamHostsBoth {
+		m.setNotice("This machine has one streaming host, so there is nothing to switch. Launch a Google Cloud machine with both (web app, or key W set to Rubylight).", true)
+		return nil
+	}
+	if s.Status != "running" && s.Status != "stopped" {
+		m.setNotice("The machine must be running or stopped to switch its streaming host.", true)
+		return nil
+	}
+	active := normHost(s.StreamHost)
+	target := hostRubylight
+	if active == hostRubylight {
+		target = hostSunshine
+	}
+	be, id, name := m.be, s.ID, s.Name()
+	body := hostName(active) + " stops and " + hostName(target) + " starts (about a minute); a stream in progress ends. If " + hostName(target) + " doesn't answer, the machine goes back to " + hostName(active) + " by itself."
+	if s.Status == "stopped" {
+		body = hostName(target) + " will be used when the machine next starts."
+	}
+	return m.confirm("Switch "+name+" to "+hostName(target)+"?", body, false, func(m *model, _ string) tea.Cmd {
+		m.setNotice("Telling "+name+" to use "+hostName(target)+"…", false)
+		return func() tea.Msg {
+			applies, err := be.SwitchStreamHost(id, target)
+			if err != nil {
+				return moonlightDoneMsg{"Switch host", "", err}
+			}
+			when := "within about a minute"
+			if applies != "soon" {
+				when = "at its next start"
+			}
+			return screensBackMsg{name, hostName(target) + " " + when + "."}
+		}
+	})
+}
+
 // comboText: how well this machine's software works with the app chosen (short; the web has the long notes).
 func comboText(host, client string) string {
 	switch {
