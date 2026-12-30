@@ -82,6 +82,7 @@ import zlib from 'zlib';
 import { buildSetupScript } from './shared/setupScript';
 import { env } from '../config/env';
 import type { InventoryItem, BillingActuals, BillingDay, CloudInvoice, CloudInvoices } from './shared/types';
+import { ensureRubylightFresh } from './shared/rubylightLatest';
 
 /** The parsed, checked credentials. */
 export interface OracleCredentials {
@@ -703,6 +704,7 @@ export class OracleProvider extends CloudProvider {
     config: ProviderConfig,
     options: { spot: boolean; diskSizeGb: number; script?: string; backupOcid?: string; nickname?: string }
   ): Promise<{ instanceId: string; ipAddress: string; costPerHour: number }> {
+    await ensureRubylightFresh(); // the setup script installs Rubylight's newest release
     const shape = findShape(config.instanceType);
     if (!shape) {
       throw new FriendlyCloudError({

@@ -80,6 +80,7 @@ import { buildSetupScript } from './shared/setupScript';
 import { env } from '../config/env';
 import zlib from 'zlib';
 import { RESOURCE_TAG, STREAMING_FIREWALL_NAME, SUNSHINE_PORT_RANGES } from './shared/streaming';
+import { ensureRubylightFresh } from './shared/rubylightLatest';
 
 /** The parsed, checked credentials. */
 export interface AzureCredentials {
@@ -575,6 +576,7 @@ export class AzureProvider extends CloudProvider {
       fromSnapshot?: Snapshot;
     }
   ): Promise<{ instanceId: string; ipAddress: string; costPerHour: number }> {
+    await ensureRubylightFresh(); // the setup script installs Rubylight's newest release
     const shape = findShape(config.instanceType);
     if (!shape) {
       throw new FriendlyCloudError({

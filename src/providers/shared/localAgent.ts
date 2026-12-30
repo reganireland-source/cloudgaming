@@ -39,7 +39,7 @@ import { withRubylightPins } from './streamHost';
 export const AGENT_PS1 = String.raw`# GGGH agent for a local Windows PC. Connects out to GGGH; opens nothing.
 param([string]$Mode = 'service', [string]$Sid = '', [int]$Port = 22, [string]$TargetHost = '127.0.0.1')
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '29'
+$AgentVersion = '30'
 $Dir = Join-Path $env:ProgramData 'GGGH'
 $DispDir = Join-Path $Dir 'display'
 $Log = Join-Path $Dir 'agent.log'
@@ -1132,6 +1132,36 @@ function Reset-RubylightLogin {
   return $true
 }
 
+# Keep Rubylight on its latest release, with Rubylight's own signed updater (not by running installers from here).
+# Only when it is the active host and nobody is streaming; "install" queues the update for the idle service, so it never
+# interrupts a game. Checked about every 6 hours. If its answer is not what is expected, say so in the log and do nothing.
+$script:rlUpdateAt = [datetime]::MinValue
+function ConvertTo-Ver($v) { try { return [version](([string]$v -replace '^[vV]', '') -replace '[-+].*$', '') } catch { return $null } }
+function Update-Rubylight($st) {
+  if ($StreamHost -ne 'rubylight') { return }
+  if (((Get-Date) - $script:rlUpdateAt).TotalHours -lt 6) { return }
+  if ($st -and $st.streaming) { return }
+  if (Test-Path $HeadlessFile) { return }
+  $script:rlUpdateAt = Get-Date
+  $tmp = Join-Path $env:TEMP ('gggh-rl-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.json')
+  try {
+    Set-Content -Path $tmp -Value '{}' -Encoding ASCII
+    [void](Sunshine-Api 'POST' '/api/updates/check' $tmp)
+    Start-Sleep -Seconds 6
+    $raw = [string](Sunshine-Api 'GET' '/api/updates' $null)
+    $cut = $raw.LastIndexOf('|')
+    if ($cut -lt 0 -or $raw.Substring($cut + 1) -ne '200') { Log ('rubylight updates: the update page answered ' + $(if ($cut -ge 0) { $raw.Substring($cut + 1) } else { 'nothing' })); return }
+    $j = $raw.Substring(0, $cut) | ConvertFrom-Json
+    $cur = ConvertTo-Ver $j.current_version; $lat = ConvertTo-Ver $j.latest_version
+    if (-not $cur -or -not $lat) { Log ('rubylight updates: unrecognised answer: ' + $raw.Substring(0, [Math]::Min(300, $raw.Length))); return }
+    if ($lat -le $cur) { return }
+    if ([string]$j.phase -match '(?i)download|install|wait|pending|queue|apply') { Log ('rubylight updates: ' + $lat + ' is already on its way (' + $j.phase + ')'); return }
+    Log ('rubylight updates: ' + $cur + ' -> ' + $lat + ', asking it to install when idle')
+    $r2 = [string](Sunshine-Api 'POST' '/api/updates/install' $tmp)
+    Log ('rubylight updates: install answered ' + $r2.Substring($r2.LastIndexOf('|') + 1))
+  } finally { Remove-Item $tmp -Force -ErrorAction SilentlyContinue }
+}
+
 function Do-Pin($pin, $name) {
   $script:rlReset = $false
   $deadline = (Get-Date).AddSeconds(150)
@@ -1621,6 +1651,7 @@ while ($true) {
     try { Watch-Headless $st } catch { Log ('headless watchdog failed: ' + $_.Exception.Message) }
     try { Enforce-Screens $st } catch { Log ('screen check failed: ' + $_.Exception.Message) }
     try { Sync-OutputName $st } catch { Log ('output sync failed: ' + $_.Exception.Message) }
+    try { Update-Rubylight $st } catch { Log ('rubylight update check failed: ' + $_.Exception.Message) }
     if (((Get-Date) - $t0).TotalSeconds -lt 1.5) { Start-Sleep -Seconds 2 }
   } catch {
     $fails++
@@ -1657,7 +1688,7 @@ while ($true) {
 }
 `;
 
-export const INSTALL_PS1 = withRubylightPins(String.raw`# GGGH local machine installer. Run in an ELEVATED PowerShell (Run as administrator).
+export const INSTALL_PS1_TEMPLATE = String.raw`# GGGH local machine installer. Run in an ELEVATED PowerShell (Run as administrator).
 param(
   [Parameter(Mandatory = $true)][string]$Token, [Parameter(Mandatory = $true)][string]$Api,
   [string]$StreamHost = '',
@@ -1810,7 +1841,9 @@ Write-Host 'Done. Go back to GGGH: this PC should show as online within a few se
 Write-Host 'The agent keeps itself up to date from GGGH.'
 Write-Host ('{1} admin page (on this PC): https://localhost:47990 (user name: {0}; the password is saved in the agent file)' -f $user, $HostLabel)
 Write-Host 'For waking this PC from sleep, use a wired network connection.'
-`);
+`;
+/** The installer with the newest Rubylight release filled in (the route re-fills it when a newer release has come out). */
+export const INSTALL_PS1 = withRubylightPins(INSTALL_PS1_TEMPLATE);
 
 export const VDISPLAY_PS1 = String.raw`# GGGH: install a virtual display on this PC (for Headless / Gaming mode). Run in an ELEVATED PowerShell.
 $ErrorActionPreference = 'Stop'

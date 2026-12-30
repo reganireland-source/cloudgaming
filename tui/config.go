@@ -15,6 +15,9 @@ type config struct {
 	Client    string  `json:"client,omitempty"` // the app you play on: "moonlight" (default) or "nightjar"
 	Away      bool    `json:"away,omitempty"`   // reach your own PCs at their internet address (when you are not on their network)
 	Host      string  `json:"host,omitempty"`   // the software you prefer on NEW machines: "sunshine" (default) or "rubylight"
+
+	NoAutoUpdate    bool  `json:"noAutoUpdate,omitempty"`    // true: do not update Nightjar by itself
+	NightjarChecked int64 `json:"nightjarChecked,omitempty"` // when Nightjar was last checked for a newer release (unix seconds)
 }
 
 // mlPrefs: what the Moonlight launcher remembers (the web app keeps the screen in the browser).

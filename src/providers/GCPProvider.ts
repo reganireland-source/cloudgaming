@@ -66,6 +66,7 @@ import {
 type GpuModel = GcpShape['gpuModel'];
 import { buildSetupScript } from './shared/setupScript';
 import type { BillingItem } from './shared/types';
+import { ensureRubylightFresh } from './shared/rubylightLatest';
 
 /** Sort a Google SKU into the buckets the app estimates. */
 function categorize(service: string, sku: string): BillingItem['category'] {
@@ -410,6 +411,7 @@ export class GCPProvider extends CloudProvider {
                sunshineUsername: string; sunshinePassword: string; autoStopMinutes?: number;
                displayDriver?: 'standard' | 'grid'; nickname?: string; addons?: unknown; streamHost?: string; bothHosts?: boolean }
   ): Promise<{ instanceId: string; ipAddress: string; costPerHour: number }> {
+    await ensureRubylightFresh(); // the setup script installs Rubylight's newest release
     const shape = findShape(config.instanceType);
     if (!shape) {
       throw new FriendlyCloudError({
@@ -631,6 +633,7 @@ export class GCPProvider extends CloudProvider {
    * setup steps are skipped; games and settings are untouched.
    */
   async refreshSetupScript(instanceId: string, opts: { sunshineUsername?: string; sunshinePassword?: string; autoStopMinutes: number; displayDriver: 'standard' | 'grid'; nickname?: string; addons?: unknown; streamHost?: string; bothHosts?: boolean }): Promise<boolean> {
+    await ensureRubylightFresh(); // the setup script installs Rubylight's newest release
     const { zone, name } = this.splitId(instanceId);
     const [inst] = await this.instances.get({ project: this.projectId, zone, instance: name });
     const items: Array<{ key: string; value: string }> = inst.metadata?.items || [];

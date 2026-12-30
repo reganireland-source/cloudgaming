@@ -134,3 +134,18 @@ in `C:\ProgramData\GGGH\rubylight-port.txt`), makes sure an inbound firewall rul
 starts it. On a switch back to Sunshine the remembered port is restored. Router forwards and firewall rules for Sunshine's ports
 then serve whichever host is active, and nothing more has to be opened. A failed switch puts the old arrangement back.
 Not yet tried on the real PC; the settings-file edit was run against a sample file.
+
+
+## Always the newest Rubylight (from December 30)
+
+GGGH no longer stays on one pinned Rubylight release. `rubylightLatest.ts` reads github.com's own "latest" download links
+(`SHA256SUMS` for the Windows installer, `SHA256SUMS-linux` for the .deb), at server start, every 30 minutes, and before a
+cloud machine is built or a PC install command is handed out. Every installer still installs exactly that file and refuses
+it if the hash differs (the Windows installer also checks the publisher's signature). If GitHub cannot be reached or the
+lists look wrong, the last good value stays, and at first that is the pinned release in `streamHost.ts` (also the floor:
+it never goes below it). Set `RUBYLIGHT_PIN=1` on the server to freeze on the pinned release.
+
+Machines that are already running update themselves: the PC agents (Windows v30, Linux/macOS v3) ask Rubylight's own updater
+(`/api/updates`, then `/api/updates/install`, which waits for an idle service) about every six hours, only when Rubylight is
+the active host and nobody is streaming. Cloud machines get the newest Rubylight when they are built or rebuilt.
+Untested on a real PC: the agents' update step (no Windows machine here) and a stream from 8.2.x.

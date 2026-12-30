@@ -109,6 +109,7 @@ import rocjobRoutes from './api/routes/rocjob';
 import scudraceRoutes from './api/routes/scudrace';
 
 import { attachLocalTunnel } from './services/LocalTunnel';
+import { refreshRubylightLatest } from './providers/shared/rubylightLatest';
 // Create the Express application. Everything below configures this object.
 const app: Express = express();
 
@@ -291,6 +292,9 @@ failOrphanedOperations();
 const httpServer = app.listen(PORT, () => {
   prewarmSpotPrices(); // fetch AWS's live spot data now, so the first Recon page is quick
   loadOfferings();     // re-apply GPU-per-region corrections learned by earlier live checks
+  // Rubylight: always hand out its newest release (cloud setup scripts and the PC installers). Checked now and every 30 minutes.
+  void refreshRubylightLatest();
+  setInterval(() => { void refreshRubylightLatest(); }, 30 * 60 * 1000).unref();
   console.log(`Gints Global Gaming Hubjob backend running on port ${PORT}`);
   console.log(`Environment: ${env.NODE_ENV}`);
   console.log(`Log level: ${env.LOG_LEVEL}`);

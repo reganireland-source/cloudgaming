@@ -222,7 +222,7 @@ func newModel(be Backend, cfg config, demo bool) *model {
 }
 
 func (m *model) Init() tea.Cmd {
-	cmds := []tea.Cmd{m.spin.Tick, tick()}
+	cmds := []tea.Cmd{m.spin.Tick, tick(), m.cmdNightjarUpdate(false), nightjarCheckTick()}
 	if m.cfg.Token != "" || m.demo {
 		cmds = append(cmds, m.checkMe())
 	}
@@ -598,6 +598,13 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case brewDoneMsg:
 		return m, m.onBrewDone(msg)
+	case nightjarCheckMsg:
+		return m, tea.Batch(m.cmdNightjarUpdate(true), nightjarCheckTick())
+	case nightjarUpdatedMsg:
+		if msg.note != "" {
+			m.setNotice(msg.note, msg.bad)
+		}
+		return m, nil
 	case launchMsg:
 		if m.wiz != nil {
 			m.wiz.launching = false

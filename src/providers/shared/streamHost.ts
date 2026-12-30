@@ -68,12 +68,22 @@ export const RUBYLIGHT = {
   linuxDebSha256: '9fe8b0dee23178a37496967ca1bcc21c2a11a913e01d4ae72c331f49a6b236a0',
 } as const;
 
-/** Fill the pinned values into a script template (the placeholders are __RL_*__). */
+/**
+ * What GGGH installs right now. It starts as the pinned release above and moves to Rubylight's newest release once
+ * rubylightLatest.ts has read it (checked against its published SHA256SUMS). If that never works, the pin stays.
+ */
+export type RubylightPins = { version: string; winUrl: string; winSha256: string; linuxDebUrl: string; linuxDebSha256: string };
+let livePins: RubylightPins = { ...RUBYLIGHT };
+export const rubylightPins = (): RubylightPins => livePins;
+export function setRubylightPins(p: RubylightPins): void { livePins = { ...p }; }
+
+/** Fill the current values into a script template (the placeholders are __RL_*__). */
 export function withRubylightPins(script: string): string {
+  const p = livePins;
   return script
-    .split('__RL_VERSION__').join(RUBYLIGHT.version)
-    .split('__RL_WIN_URL__').join(RUBYLIGHT.winUrl)
-    .split('__RL_WIN_SHA256__').join(RUBYLIGHT.winSha256)
-    .split('__RL_DEB_URL__').join(RUBYLIGHT.linuxDebUrl)
-    .split('__RL_DEB_SHA256__').join(RUBYLIGHT.linuxDebSha256);
+    .split('__RL_VERSION__').join(p.version)
+    .split('__RL_WIN_URL__').join(p.winUrl)
+    .split('__RL_WIN_SHA256__').join(p.winSha256)
+    .split('__RL_DEB_URL__').join(p.linuxDebUrl)
+    .split('__RL_DEB_SHA256__').join(p.linuxDebSha256);
 }

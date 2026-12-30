@@ -24,16 +24,19 @@
 
 import { Router, Request, Response } from 'express';
 import { agentPoll, agentResult, launcherScreen, launcherSession, agentHeartbeat, agentReport, agentLive, launcherAddress } from '../../services/LocalMachineService';
-import { AGENT_SH, INSTALL_SH } from '../../providers/shared/localAgentUnix';
-import { AGENT_PS1, BOOT_PS1, INSTALL_PS1, VDISPLAY_PS1 } from '../../providers/shared/localAgent';
+import { AGENT_SH, INSTALL_SH_TEMPLATE } from '../../providers/shared/localAgentUnix';
+import { AGENT_PS1, BOOT_PS1, INSTALL_PS1_TEMPLATE, VDISPLAY_PS1 } from '../../providers/shared/localAgent';
+
+import { withRubylightPins } from '../../providers/shared/streamHost';
+import { ensureRubylightFresh } from '../../providers/shared/rubylightLatest';
 
 const router = Router();
 const bearer = (req: Request) => String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
 
-router.get('/install.ps1', (_req, res) => { res.type('text/plain').send(INSTALL_PS1); });
+router.get('/install.ps1', async (_req, res) => { await ensureRubylightFresh(); res.type('text/plain').send(withRubylightPins(INSTALL_PS1_TEMPLATE)); });
 router.get('/virtual-display.ps1', (_req, res) => { res.type('text/plain').send(VDISPLAY_PS1); });
 router.get('/agent.ps1', (_req, res) => { res.type('text/plain').send(AGENT_PS1); });
-router.get('/install.sh', (_req, res) => { res.type('text/plain').send(INSTALL_SH); });
+router.get('/install.sh', async (_req, res) => { await ensureRubylightFresh(); res.type('text/plain').send(withRubylightPins(INSTALL_SH_TEMPLATE)); });
 router.get('/agent.sh', (_req, res) => { res.type('text/plain').send(AGENT_SH); });
 router.get('/boot.ps1', (_req, res) => { res.type('text/plain').send(BOOT_PS1); });
 

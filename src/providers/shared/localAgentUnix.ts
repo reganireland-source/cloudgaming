@@ -27,7 +27,7 @@ import { withRubylightPins } from './streamHost';
 
 export const AGENT_SH = String.raw`#!/bin/bash
 # GGGH agent for a local macOS or Linux machine. Connects out to GGGH; opens nothing.
-AGENT_VERSION=2
+AGENT_VERSION=3
 DIR=/usr/local/lib/gggh
 CFG="$DIR/agent.json"
 AGENT_FILE="$DIR/gggh-agent.sh"
@@ -268,6 +268,31 @@ fi
 
 log "agent $AGENT_VERSION starting ($PLATFORM)"
 fails=0
+# Keep Rubylight on its latest release with its own updater (Linux, when it is the host). Only when nobody is streaming;
+# "install" queues the update for the idle service. About every 6 hours. An unexpected answer is logged and nothing is done.
+RL_UPDATE_AT=0
+version_gt() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; }
+update_rubylight() {
+  [ "$(stream_host)" = rubylight ] || return 0
+  local now; now=$(date +%s)
+  [ $(( now - RL_UPDATE_AT )) -ge 21600 ] || return 0
+  [ "$1" = true ] && return 0
+  RL_UPDATE_AT=$now
+  sunshine_api POST /api/updates/check '{}' >/dev/null 2>&1
+  sleep 6
+  local raw body code cur lat phase
+  raw=$(sunshine_api GET /api/updates); code=$(echo "$raw" | sed 's/.*|//'); body=$(echo "$raw" | sed 's/|[0-9]*$//')
+  [ "$code" = 200 ] || { log "rubylight updates: the update page answered $code"; return 0; }
+  cur=$(echo "$body" | jq -r '.current_version // empty' 2>/dev/null | sed 's/^[vV]//; s/[-+].*$//')
+  lat=$(echo "$body" | jq -r '.latest_version // empty' 2>/dev/null | sed 's/^[vV]//; s/[-+].*$//')
+  phase=$(echo "$body" | jq -r '.phase // empty' 2>/dev/null)
+  if [ -z "$cur" ] || [ -z "$lat" ]; then log "rubylight updates: unrecognised answer: $(echo "$body" | head -c 300)"; return 0; fi
+  version_gt "$lat" "$cur" || return 0
+  if echo "$phase" | grep -qiE 'download|install|wait|pending|queue|apply'; then log "rubylight updates: $lat is already on its way ($phase)"; return 0; fi
+  log "rubylight updates: $cur -> $lat, asking it to install when idle"
+  raw=$(sunshine_api POST /api/updates/install '{}'); log "rubylight updates: install answered $(echo "$raw" | sed 's/.*|//')"
+}
+
 while true; do
   t0=$(date +%s)
   if st=$(status_json) && r=$(echo "$st" | post poll 45); then
@@ -276,6 +301,7 @@ while true; do
     usha=$(echo "$r" | jq -r '[.update[]? | select(.file=="agent")][0].sha256 // empty' 2>/dev/null)
     [ -n "$usha" ] && try_update "$usha"
     echo "$r" | jq -c '.commands[]?' 2>/dev/null | while IFS= read -r c; do run_command "$c"; done
+    update_rubylight "$(echo "$st" | jq -r '.streaming // false' 2>/dev/null)" || true
     [ $(( $(date +%s) - t0 )) -lt 2 ] && sleep 2
   else
     fails=$((fails + 1))
@@ -286,7 +312,7 @@ while true; do
 done
 `;
 
-export const INSTALL_SH = withRubylightPins(String.raw`#!/bin/bash
+export const INSTALL_SH_TEMPLATE = String.raw`#!/bin/bash
 # GGGH local machine installer for macOS and Linux. Run as root:
 #   curl -fsSL <api>/local-agent/install.sh | sudo bash -s -- --token <token> --api <api>
 TOKEN=""; API=""; UNINSTALL=0; STREAM_HOST=""
@@ -440,7 +466,8 @@ say "The agent keeps itself up to date from GGGH. Remove it with: curl -fsSL $AP
 if [ -z "$SUNSHINE_CMD" ]; then say "The streaming host is not installed yet: install it, then press Refresh on this machine's card in GGGH."; fi
 [ "$PLATFORM" = macos ] && say "macOS: allow Sunshine under System Settings > Privacy & Security (Screen Recording, Accessibility) the first time it runs."
 say "For waking this machine from sleep, use a wired network connection."
-`);
+`;
+export const INSTALL_SH = withRubylightPins(INSTALL_SH_TEMPLATE);
 
 const sha256 = (s: string) => crypto.createHash('sha256').update(Buffer.from(s, 'utf8')).digest('hex');
 export const AGENT_SH_SHA256 = sha256(AGENT_SH);

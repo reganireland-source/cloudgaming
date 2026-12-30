@@ -13,7 +13,7 @@
  */
 import { Router, Request, Response } from 'express';
 import { query } from '../../config/database';
-import { STREAM_CLIENTS, STREAM_HOSTS, CLIENT_LABEL, HOST_LABEL, RUBYLIGHT, COMBOS, comboFor, asStreamClient, asStreamHost } from '../../providers/shared/streamHost';
+import { STREAM_CLIENTS, STREAM_HOSTS, CLIENT_LABEL, HOST_LABEL, rubylightPins, COMBOS, comboFor, asStreamClient, asStreamHost } from '../../providers/shared/streamHost';
 
 const router = Router();
 
@@ -26,7 +26,7 @@ const payload = (client: unknown, host: unknown) => {
     hosts: STREAM_HOSTS.map((id) => ({ id, label: HOST_LABEL[id] })),
     combos: COMBOS,
     current: comboFor(h, c),
-    rubylight: { version: RUBYLIGHT.version },
+    rubylight: { version: rubylightPins().version },
   };
 };
 

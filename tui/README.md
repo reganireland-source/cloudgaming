@@ -112,3 +112,10 @@ you type the new total, see exactly what will be sent and whether your saved key
 supported (Oracle has no API for it; `o` opens its console). The request is kept by GGGH and shown under **YOUR REQUESTS** for the region,
 with who sent it (here, the web app, or the cloud's own console), its state and its history. A request sent from the web app's Regions or
 Quota request status pages shows here too, and the other way round.
+
+### Staying up to date (Nightjar)
+
+If Nightjar is installed on this computer, the app checks for a newer one when it starts and every six hours after, and
+installs it with the tool that installed it (Homebrew on a Mac: `brew upgrade --cask`; Flatpak on Linux). It skips a Nightjar
+that is running and tries again later, and a Nightjar installed some other way keeps its own "Update now". It tells you
+when it updated. Turn it off with `"noAutoUpdate": true` in the settings file, or `GGGH_NO_AUTO_UPDATE=1`.

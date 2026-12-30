@@ -81,6 +81,7 @@ import { RESOURCE_TAG, STREAMING_FIREWALL_NAME, SUNSHINE_PORT_RANGES } from './s
 import { AWS_USER_DATA_LIMIT, buildSetupScript } from './shared/setupScript';
 import type { InventoryItem, BillingActuals, BillingDay, CloudInvoice, CloudInvoices, QuotaAsk, QuotaCall, QuotaPermission, QuotaSent } from './shared/types';
 import { env } from '../config/env';
+import { ensureRubylightFresh } from './shared/rubylightLatest';
 
 /** The parsed, checked credentials. */
 export interface AwsCredentials {
@@ -477,6 +478,7 @@ export class AWSProvider extends CloudProvider {
       image?: { imageId: string; rootDeviceName: string; label: string };
     }
   ): Promise<{ instanceId: string; ipAddress: string; costPerHour: number }> {
+    await ensureRubylightFresh(); // the setup script installs Rubylight's newest release
     const { shape, region } = this.checkShapeAndRegion(config);
     const ec2 = this.ec2For(region.id);
 

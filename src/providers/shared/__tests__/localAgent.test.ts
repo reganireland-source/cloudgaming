@@ -41,7 +41,7 @@ describe('the Windows agent scripts', () => {
     expect(AGENT_PS1).toMatch(/not \$phys\.Count/);
     // Headless refuses to blank everything when no virtual display is on
     expect(AGENT_PS1).toContain('no virtual display is on, so no screen was switched off');
-    expect(AGENT_PS1).toMatch(/\$AgentVersion = '29'/);
+    expect(AGENT_PS1).toMatch(/\$AgentVersion = '30'/);
   });
 
   it('stops older copies of the agent, so a retired one cannot undo Headless', () => {
