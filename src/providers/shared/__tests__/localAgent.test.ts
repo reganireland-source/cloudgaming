@@ -41,7 +41,7 @@ describe('the Windows agent scripts', () => {
     expect(AGENT_PS1).toMatch(/not \$phys\.Count/);
     // Headless refuses to blank everything when no virtual display is on
     expect(AGENT_PS1).toContain('no virtual display is on, so no screen was switched off');
-    expect(AGENT_PS1).toMatch(/\$AgentVersion = '30'/);
+    expect(AGENT_PS1).toMatch(/\$AgentVersion = '31'/);
   });
 
   it('stops older copies of the agent, so a retired one cannot undo Headless', () => {
@@ -61,5 +61,11 @@ describe('the Windows agent scripts', () => {
     expect(AGENT_PS1).toContain('function Reset-RubylightLogin');
     expect(AGENT_PS1).toMatch(/Reset-RubylightLogin\) \{ continue \}/);
     expect(INSTALL_PS1).toContain('$existing.rubylightPassword');
+  });
+
+  it('leaves the screen size to Rubylight (Nightjar asks for it) and does not enforce screens', () => {
+    expect(AGENT_PS1).toContain("function Run-Headless($c) {\n  if ($StreamHost -eq 'rubylight') { return @($true, $RlOwnsScreen) }");
+    expect(AGENT_PS1).toContain("'display-set' { if ($StreamHost -eq 'rubylight')");
+    expect(AGENT_PS1).toContain("if ($StreamHost -eq 'rubylight') { return }\n  $headless = (Test-Path $HeadlessFile)");
   });
 });

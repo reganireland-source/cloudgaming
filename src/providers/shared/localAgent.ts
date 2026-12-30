@@ -39,7 +39,7 @@ import { withRubylightPins } from './streamHost';
 export const AGENT_PS1 = String.raw`# GGGH agent for a local Windows PC. Connects out to GGGH; opens nothing.
 param([string]$Mode = 'service', [string]$Sid = '', [int]$Port = 22, [string]$TargetHost = '127.0.0.1')
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '30'
+$AgentVersion = '31'
 $Dir = Join-Path $env:ProgramData 'GGGH'
 $DispDir = Join-Path $Dir 'display'
 $Log = Join-Path $Dir 'agent.log'
@@ -1297,7 +1297,9 @@ function Ensure-VddSize($w, $h, $fps) {
   }
 }
 
+$RlOwnsScreen = 'Rubylight sets the screen size itself from what Nightjar asks for, so GGGH leaves the display alone. Change the size in Nightjar: Settings, Video, Resolution.'
 function Run-Headless($c) {
+  if ($StreamHost -eq 'rubylight') { return @($true, $RlOwnsScreen) }
   $added = Ensure-VddSize ([int]$c.args.width) ([int]$c.args.height) ([int]$c.args.fps)
   $r = Do-Display $c 'headless'
   if ($added) { $r = @($r[0], ($added + [string]$r[1])) }
@@ -1326,6 +1328,7 @@ $script:enforceFails = 0
 function Enforce-Screens($st) {
   # Only on a PC with a GPU that is up and reporting. Headless: once a minute. Mirror: every 5 minutes, and only if a virtual display is installed.
   if (-not ($st -and $st.gpu)) { return }
+  if ($StreamHost -eq 'rubylight') { return }
   $headless = (Test-Path $HeadlessFile)
   if (-not $headless -and -not ($st.display -and $st.display.virtual)) { return }
   $gap = $(if ($script:enforceFails -ge 3) { 600 } elseif ($headless) { 60 } else { 300 })
@@ -1560,7 +1563,7 @@ function Run-Command($c) {
       'sunshine-pin' { $r = Do-Pin ([string]$c.args.pin) ([string]$c.args.name); Report $c.id $r[0] $r[1] }
       'sunshine-config' { $r = Do-SunshineConfig ([string]$c.args.key) ([string]$c.args.value); Report $c.id $r[0] $r[1] }
       'sunshine-config-restore' { $r = Do-SunshineConfigRestore; Report $c.id $r[0] $r[1] }
-      'display-set' { $r = Do-Display $c 'set'; Report $c.id $r[0] $r[1] }
+      'display-set' { if ($StreamHost -eq 'rubylight') { Report $c.id $true $RlOwnsScreen } else { $r = Do-Display $c 'set'; Report $c.id $r[0] $r[1] } }
       'display-restore' { $r = Do-Restore $c; Report $c.id $r[0] $r[1] }
       'display-headless' { $r = Run-Headless $c; Report $c.id $r[0] $r[1] }
       'diagnose' { $r = Do-Diagnose $c; Report $c.id $r[0] $r[1] }
