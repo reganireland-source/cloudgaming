@@ -12,6 +12,7 @@ package main
 // More in docs/stream-hosts.md.
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -20,6 +21,8 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
@@ -234,7 +237,77 @@ func nightjarBase() []string {
 }
 
 func nightjarStreamArgs(pc, app string) []string {
-	return []string{"--host", pc, "--app", app, "--quit-on-exit"}
+	return []string{"--host", nightjarHostName(pc), "--app", app, "--quit-on-exit"}
+}
+
+// pcNames: GGGH's name for each of your own PCs -> the name Windows gives it (what Nightjar saves it under when it pairs).
+var (
+	pcNamesMu sync.Mutex
+	pcNames   = map[string]string{}
+	njNames   = map[string]njName{} // looked-up Nightjar names, kept for a short while (the launcher redraws often)
+)
+
+type njName struct {
+	name string
+	at   time.Time
+}
+
+func rememberPCNames(l []LocalMachine) {
+	pcNamesMu.Lock()
+	defer pcNamesMu.Unlock()
+	for _, p := range l {
+		if h, _ := p.Status["host"].(string); h != "" {
+			pcNames[p.Name] = h
+		}
+	}
+}
+
+// nightjarHostName: the name to give `nightjar --host`. Nightjar only knows a PC by the name it saved at pairing
+// (for your own PC, its Windows name, e.g. "GintsBeast"), not by what you call it in GGGH ("Big Gaming PC").
+// Match the GGGH name, then the PC's own name, against Nightjar's saved PCs, ignoring case; else use the name as given.
+func nightjarHostName(pc string) string {
+	base := nightjarBase()
+	if base == nil {
+		return pc
+	}
+	pcNamesMu.Lock()
+	own := pcNames[pc]
+	if c, ok := njNames[pc]; ok && time.Since(c.at) < 30*time.Second {
+		pcNamesMu.Unlock()
+		return c.name
+	}
+	pcNamesMu.Unlock()
+	found := pc
+	defer func() {
+		pcNamesMu.Lock()
+		njNames[pc] = njName{found, time.Now()}
+		pcNamesMu.Unlock()
+	}()
+	out, err := exec.Command(base[0], append(append([]string{}, base[1:]...), "json", "hosts")...).Output()
+	if err != nil {
+		return pc
+	}
+	var res struct {
+		Hosts []struct {
+			Name  string `json:"name"`
+			State string `json:"state"`
+		} `json:"hosts"`
+	}
+	if json.Unmarshal(out, &res) != nil {
+		return pc
+	}
+	for _, want := range []string{pc, own} {
+		if want == "" {
+			continue
+		}
+		for _, h := range res.Hosts {
+			if h.State != "unpaired" && strings.EqualFold(h.Name, want) {
+				found = h.Name
+				return found
+			}
+		}
+	}
+	return pc
 }
 
 func (m *model) nightjarApp() string {

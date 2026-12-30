@@ -498,6 +498,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.inflight["local"] = false
 		if msg.err == nil {
 			m.local = msg.l
+			rememberPCNames(msg.l)
 			m.clampSel()
 		}
 		return m, nil
