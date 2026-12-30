@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
@@ -220,9 +221,12 @@ func nightjarBase() []string {
 		return []string{p}
 	}
 	if runtime.GOOS == "darwin" && !skipFixedAppPaths {
-		for _, p := range []string{"/Applications/Nightjar.app"} {
-			if st, err := os.Stat(p); err == nil && st.IsDir() {
-				return []string{"open", "-a", "Nightjar", "--args"}
+		// Run the program inside the app itself, not `open -a`: open returns at once (so the launcher
+		// thinks the stream is over and puts the screens back) and drops the arguments if Nightjar is already running.
+		home, _ := os.UserHomeDir()
+		for _, p := range []string{"/Applications/Nightjar.app/Contents/MacOS/nightjar", filepath.Join(home, "Applications/Nightjar.app/Contents/MacOS/nightjar")} {
+			if st, err := os.Stat(p); err == nil && !st.IsDir() {
+				return []string{p}
 			}
 		}
 	}
