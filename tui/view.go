@@ -403,8 +403,12 @@ func (m *model) localDetail(p *LocalMachine, w, h int) string {
 	if p.LanIP != "" {
 		info = append(info, "LAN "+p.LanIP)
 	}
+	if ip, _ := p.Status["publicIp"].(string); ip != "" {
+		info = append(info, "public "+ip)
+	}
+	// The agent's "sunshine" field is the service of whichever host is active, so name that host.
 	if v, ok := p.Status["sunshine"].(string); ok {
-		info = append(info, "Sunshine "+strings.ToLower(v))
+		info = append(info, hostName(localActiveHost(p))+" "+strings.ToLower(v))
 	}
 	if v, ok := p.Status["link"].(string); ok {
 		wired := "wired"
